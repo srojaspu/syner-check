@@ -756,7 +756,7 @@ class FlowStageBreakdownTests(unittest.TestCase):
         intelisis = res["flow"]["stages"]["intelisis"]
         self.assertEqual(
             {state["key"]: state["count"] for state in intelisis["states"]},
-            {"completo": 1, "pendiente": 1, "cancelado": 1, "ausente": 1},
+            {"completo": 1, "pendiente": 1, "sin_afectar": 0, "cancelado": 1, "ausente": 1},
         )
 
         sunat = res["flow"]["stages"]["sunat"]
@@ -777,6 +777,48 @@ class FlowStageBreakdownTests(unittest.TestCase):
                 "desconocido": 0,
             },
         )
+
+    def test_sinafectar_has_its_own_flow_state(self):
+        """SINAFECTAR es un borrador: no debe contarse como PENDIENTE."""
+        class Reader(FakeReader):
+            def fetch_documents(self, start_iso, end_iso, tipos):
+                return [{"IDSynerPos": "S1", "TipoDocumento": "BOLETA",
+                         "FechaDocumento": "2026-11-20"}]
+
+        res = summarize(
+            Reader([]),
+            self._gateway({
+                "BOLETA": [
+                    {"oid": "S1", "number": "BS29-00003455",
+                     "date": "2026-11-20T10:00:00"},
+                ],
+            }),
+            start_iso="2026-11-20",
+            end_iso="2026-11-20",
+            tipos=[TipoDocumento.BOLETA],
+            max_range_days=93,
+            intelisis=self._intelisis([
+                {"IntelisisID": "7523263", "Mov": "SE-Boleta",
+                 "MovID": "166-00003455", "StoreName": "T",
+                 "TransactionType": "boleta",
+                 "ReceiptNumber": "BS29-00003455",
+                 "FechaEmision": "2026-11-20",
+                 "EstatusIntelisis": "SINAFECTAR"},
+            ]),
+        )
+        doc = res["documents"]["BOLETA"][0]
+        self.assertEqual(doc["flow_states"]["intelisis"], "sin_afectar")
+
+        flow = res["flow"]["per_tipo"]["BOLETA"]
+        self.assertEqual(flow["unaffected_in_intelisis"], 1)
+        self.assertEqual(flow["pending_in_intelisis"], 0)
+        self.assertEqual(res["flow"]["totals"]["unaffected_in_intelisis"], 1)
+        states = {
+            state["key"]: state["count"]
+            for state in res["flow"]["stages"]["intelisis"]["states"]
+        }
+        self.assertEqual(states["sin_afectar"], 1)
+        self.assertEqual(states["pendiente"], 0)
 
     def test_each_document_is_tagged_with_its_flow_states(self):
         args, docs = self._summary()

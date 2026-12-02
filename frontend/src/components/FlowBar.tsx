@@ -546,6 +546,9 @@ export function FlowBar({
             {intelisisEnabled && totals.pending_in_intelisis > 0
               ? ` · ${totals.pending_in_intelisis} pendientes de conclusión en Intelisis`
               : null}
+            {intelisisEnabled && totals.unaffected_in_intelisis > 0
+              ? ` · ${totals.unaffected_in_intelisis} sin afectar en Intelisis`
+              : null}
             {intelisisEnabled && totals.cancelled_in_intelisis > 0
               ? ` · ${totals.cancelled_in_intelisis} cancelados en Intelisis`
               : null}{" "}

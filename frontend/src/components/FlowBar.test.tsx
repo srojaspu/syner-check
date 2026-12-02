@@ -15,6 +15,7 @@ const flow: FlowBreakdown = {
     in_intelisis: 3,
     full: 1,
     pending_in_intelisis: 1,
+    unaffected_in_intelisis: 1,
     cancelled_in_intelisis: 0,
     missing_in_mov: 0,
     missing_in_intelisis: 1,
@@ -26,8 +27,9 @@ const flow: FlowBreakdown = {
       total: 4,
       consulted: 4,
       states: [
-        { key: "completo", label: "Completo", count: 2 },
+        { key: "completo", label: "Completo", count: 1 },
         { key: "pendiente", label: "Pendiente", count: 1 },
+        { key: "sin_afectar", label: "Sin afectar", count: 1 },
         { key: "cancelado", label: "Cancelado", count: 0 },
         { key: "ausente", label: "No encontrado", count: 1 },
       ],
@@ -136,6 +138,19 @@ describe("FlowBar", () => {
 
     await user.click(screen.getByRole("button", { name: /Completo/ }));
     expect(onSelectState).toHaveBeenCalledWith("intelisis", "completo");
+  });
+
+  it("shows SINAFECTAR as its own Intelisis state", async () => {
+    const user = userEvent.setup();
+    const { onSelectState } = renderFlow();
+
+    expect(screen.getByText(/1 sin afectar en Intelisis/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Intelisis/ }));
+    await user.click(
+      await screen.findByRole("button", { name: /Sin afectar/ }),
+    );
+
+    expect(onSelectState).toHaveBeenCalledWith("intelisis", "sin_afectar");
   });
 
   it("opens the SUNAT state popover and selects a state for the table", async () => {

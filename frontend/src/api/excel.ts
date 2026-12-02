@@ -1,21 +1,7 @@
 import { formatDateTime, formatMoney, toISODate } from "../api/format";
+import { estadoFlujoIntelisis } from "../api/intelisisFlujo";
 import { ERP_ESTADO_LABEL } from "../components/IntelisisUfeEstados";
 import type { IntelisisUfeRow, UfeEstatusErp, Voucher } from "../api/types";
-
-function canceladoONConcluido(doc: Voucher): string {
-  const raw = doc.intelisis;
-  const est =
-    typeof raw === "object" && raw !== null
-      ? String(
-          (raw as Record<string, unknown>).EstatusIntelisis ?? "",
-        )
-          .trim()
-          .toUpperCase()
-      : "";
-  if (est === "CONCLUIDO") return "COMPLETO";
-  if (est === "CANCELADO") return "CANCELADO";
-  return "PENDIENTE";
-}
 
 /** Excel export of the current rows (client-side, no backend change). */
 export async function exportExcel(rows: Voucher[]): Promise<void> {
@@ -51,7 +37,7 @@ export async function exportExcel(rows: Voucher[]): Promise<void> {
               ? "EN_MOV"
               : "FALTA_MOV"
             : doc.in_sql && doc.in_intelisis
-              ? canceladoONConcluido(doc)
+              ? estadoFlujoIntelisis(doc)
               : doc.in_sql
                 ? "FALTA_INTELISIS"
                 : "FALTA_MOV",

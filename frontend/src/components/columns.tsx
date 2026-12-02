@@ -2,6 +2,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatDateTime, formatMoney } from "../api/format";
+import { estadoFlujoIntelisis } from "../api/intelisisFlujo";
 import type { TipoDocumento, Voucher } from "../api/types";
 import type {
   ColumnFilterConfig,
@@ -188,10 +189,7 @@ export function voucherColumns(
           return doc.in_sql ? "EN_MOV" : "FALTA_MOV";
         }
         if (doc.in_sql && doc.in_intelisis) {
-          const est = intelisisEstatus(doc);
-          if (est === "CONCLUIDO") return "COMPLETO";
-          if (est === "CANCELADO") return "CANCELADO";
-          return "PENDIENTE";
+          return estadoFlujoIntelisis(doc);
         }
         if (doc.in_sql) return "FALTA_INTELISIS";
         return "FALTA_MOV";
@@ -203,6 +201,7 @@ export function voucherColumns(
           options: [
             { value: "COMPLETO", label: "Completo" },
             { value: "PENDIENTE", label: "Pendiente en Intelisis" },
+            { value: "SIN_AFECTAR", label: "Sin afectar en Intelisis" },
             { value: "CANCELADO", label: "Cancelado en Intelisis" },
             { value: "FALTA_INTELISIS", label: "Falta en Intelisis" },
             { value: "FALTA_MOV", label: "Falta en Mov" },
@@ -225,8 +224,8 @@ export function voucherColumns(
           );
         }
         if (doc.in_sql && doc.in_intelisis) {
-          const est = intelisisEstatus(doc);
-          if (est === "CONCLUIDO") {
+          const est = estadoFlujoIntelisis(doc);
+          if (est === "COMPLETO") {
             return (
               <FlowBadge
                 variant="default"
@@ -241,6 +240,15 @@ export function voucherColumns(
                 variant="outline"
                 short="Cancelado"
                 full="Cancelado en Intelisis"
+              />
+            );
+          }
+          if (est === "SIN_AFECTAR") {
+            return (
+              <FlowBadge
+                variant="outline"
+                short="Sin afectar"
+                full="Sin afectar en Intelisis"
               />
             );
           }
@@ -363,14 +371,4 @@ export function voucherColumns(
   }
 
   return columnas;
-}
-
-function intelisisEstatus(doc: Voucher): string {
-  const raw = doc.intelisis;
-  if (typeof raw !== "object" || raw === null) return "";
-  return String(
-    (raw as Record<string, unknown>).EstatusIntelisis ?? "",
-  )
-    .trim()
-    .toUpperCase();
 }

@@ -142,6 +142,7 @@ FLOW_STAGE_SUNAT = "sunat"
 _INTELISIS_FLOW_STATES: tuple[tuple[str, str], ...] = (
     ("completo", "Completo"),
     ("pendiente", "Pendiente"),
+    ("sin_afectar", "Sin afectar"),
     ("cancelado", "Cancelado"),
     ("ausente", "No encontrado"),
 )
@@ -172,7 +173,12 @@ _SUNAT_FLOW_BY_STATUS = {
 
 
 def _intelisis_flow_state(entry: dict) -> str:
-    """Collapse Intelisis/Venta statuses into the four states the UI shows."""
+    """Collapse Intelisis/Venta statuses into the five states the UI shows.
+
+    ``SINAFECTAR`` es un borrador del ERP (sin FechaRegistro ni documento) y no
+    debe confundirse con ``PENDIENTE``, que ya esta registrado y solo espera
+    conclusion.
+    """
     if not entry.get("in_intelisis"):
         return "ausente"
     payload = entry.get("intelisis")
@@ -183,6 +189,8 @@ def _intelisis_flow_state(entry: dict) -> str:
     )
     if status == "CONCLUIDO":
         return "completo"
+    if status == "SINAFECTAR":
+        return "sin_afectar"
     if status == "CANCELADO":
         return "cancelado"
     return "pendiente"
@@ -336,7 +344,7 @@ def summarize(
             for r in sql_by_type.get(tipo, [])
         }
         rows = []
-        in_mov = in_int = full = pending = cancelled = 0
+        in_mov = in_int = full = pending = cancelled = unaffected = 0
         for doc in docs:
             sql_key = (str(doc.get("oid", "")).strip().upper(), str(doc.get("date", ""))[:10])
             in_sql = sql_key in sql_keys
@@ -357,11 +365,14 @@ def summarize(
             is_cancelled = estatus == "CANCELADO"
             in_mov += 1 if in_sql else 0
             in_int += 1 if in_intelisis else 0
-            full += 1 if (in_sql and concluded) else 0
-            pending += (
-                1 if (in_sql and in_intelisis and not concluded and not is_cancelled) else 0
-            )
-            cancelled += 1 if (in_sql and is_cancelled) else 0
+            if in_sql and concluded:
+                full += 1
+            elif in_sql and is_cancelled:
+                cancelled += 1
+            elif in_sql and in_intelisis and estatus == "SINAFECTAR":
+                unaffected += 1
+            elif in_sql and in_intelisis:
+                pending += 1
             entry = {**doc, "tipo": tipo, "in_sql": in_sql, "in_intelisis": in_intelisis}
             if prow is not None:
                 entry["intelisis"] = _intelisis_payload(prow)
@@ -373,6 +384,7 @@ def summarize(
             "in_intelisis": in_int,
             "full": full,
             "pending_in_intelisis": pending,
+            "unaffected_in_intelisis": unaffected,
             "cancelled_in_intelisis": cancelled,
             "missing_in_mov": len(docs) - in_mov,
             "missing_in_intelisis": len(docs) - in_int,
@@ -384,6 +396,9 @@ def summarize(
         "full": sum(v["full"] for v in flow_per_tipo.values()),
         "pending_in_intelisis": sum(
             v["pending_in_intelisis"] for v in flow_per_tipo.values()
+        ),
+        "unaffected_in_intelisis": sum(
+            v["unaffected_in_intelisis"] for v in flow_per_tipo.values()
         ),
         "cancelled_in_intelisis": sum(
             v["cancelled_in_intelisis"] for v in flow_per_tipo.values()
