@@ -51,9 +51,21 @@ export interface DocTax {
 export interface DocPayment {
   medio?: string;
   name?: string;
+  /** Etiqueta de SynerPos: "Efectivo - Cobranza", "Tarjeta - Cobranza", etc. */
+  type?: string;
   cardProvider?: string;
   serviceProvider?: string;
   authorization?: string;
+  message?: string;
+  panMask?: string;
+  transactionId?: string;
+  creditNote?: string;
+  exchangeRate?: number;
+  merchantId?: string;
+  pointsAmount?: number;
+  pointsPaymentTypeValue?: string;
+  pointsPaymentTypeDesc?: string;
+  pointsPaymentTypeKey?: string;
   amount?: number;
   currency?: Currency;
 }

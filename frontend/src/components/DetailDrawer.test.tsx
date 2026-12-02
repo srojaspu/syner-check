@@ -153,3 +153,83 @@ describe("DetailDrawer · acciones condicionales de SUNAT y MovSynerPos", () => 
     ).toBeNull();
   });
 });
+
+describe("DetailDrawer · sección de pagos", () => {
+  it("muestra el efectivo como en MovSynerPos y separa el vuelto", () => {
+    const doc = buildVoucher({
+      tipo: "BOLETA",
+      payments: [
+        {
+          name: "PP-190959",
+          type: "Efectivo - Cobranza",
+          amount: 400,
+          currency: { isoCode: "PEN" },
+        },
+        {
+          name: "PP-190960",
+          type: "Efectivo - Pago",
+          amount: 81.98,
+          currency: { isoCode: "PEN" },
+        },
+      ],
+    });
+
+    render(
+      <DetailDrawer
+        open={true}
+        document={doc}
+        loading={false}
+        error={null}
+        copied={false}
+        onCopy={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // El medio ya no es el id interno (PP-190959): se ve igual que el
+    // CardProvider guardado en MovSynerPos.
+    expect(screen.queryByText("PP-190959")).toBeNull();
+    expect(screen.queryByText("PP-190960")).toBeNull();
+    expect(screen.getAllByText("Efectivo - Cobranza").length).toBeGreaterThan(0);
+
+    // Efectivo - Pago es vuelto: va aparte y no ocupa una fila de pago.
+    expect(screen.queryByText("Efectivo - Pago")).toBeNull();
+    expect(screen.getByText(/Vuelto/)).toBeTruthy();
+    expect(screen.getByText(/81[.,]98/)).toBeTruthy();
+    expect(screen.getByText(/400[.,]00/)).toBeTruthy();
+  });
+
+  it("respeta la moneda de cada pago en el símbolo del importe", () => {
+    const doc = buildVoucher({
+      tipo: "FACTURA",
+      currency: { isoCode: "PEN", name: "Soles" },
+      payments: [
+        {
+          type: "Efectivo - Cobranza",
+          amount: 50,
+          currency: { isoCode: "USD" },
+        },
+        {
+          type: "Efectivo - Cobranza",
+          amount: 100,
+          currency: { isoCode: "PEN" },
+        },
+      ],
+    });
+
+    render(
+      <DetailDrawer
+        open={true}
+        document={doc}
+        loading={false}
+        error={null}
+        copied={false}
+        onCopy={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/USD\s?50[.,]00/)).toBeTruthy();
+    expect(screen.getByText(/S\/\s?100[.,]00/)).toBeTruthy();
+  });
+});

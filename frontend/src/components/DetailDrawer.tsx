@@ -28,6 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDateTime, formatMoney } from "../api/format";
+import { desglosarPagos } from "../api/pagos";
 import type { Voucher } from "../api/types";
 
 function sunatBadge(doc: Voucher): {
@@ -147,35 +148,53 @@ function TaxesTable({ doc }: { doc: Voucher }) {
 function PaymentsTable({ doc }: { doc: Voucher }) {
   if (!doc.payments?.length) return null;
   const currency = doc.currency?.isoCode ?? "PEN";
+  const { pagos, vuelto } = desglosarPagos(doc.tipo, doc.payments);
+  if (pagos.length === 0 && vuelto <= 0) return null;
   return (
     <Section title="Pagos">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Medio</TableHead>
-            <TableHead>Proveedor</TableHead>
-            <TableHead>Autorización</TableHead>
-            <TableHead>Importe</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {doc.payments.map((payment, index) => (
-            <TableRow key={index}>
-              <TableCell>{payment.medio || payment.name}</TableCell>
-              <TableCell>
-                {payment.cardProvider || payment.serviceProvider || "—"}
-              </TableCell>
-              <TableCell>{payment.authorization || "—"}</TableCell>
-              <TableCell className="tabular-nums">
-                {formatMoney(
-                  payment.amount,
-                  payment.currency?.isoCode ?? currency,
-                )}
-              </TableCell>
+      {pagos.length > 0 ? (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Medio</TableHead>
+              <TableHead>Proveedor</TableHead>
+              <TableHead>Referencia</TableHead>
+              <TableHead>Importe</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {pagos.map((pago, index) => (
+              <TableRow key={index}>
+                <TableCell>{pago.medio}</TableCell>
+                <TableCell>{pago.proveedor}</TableCell>
+                <TableCell>
+                  <div className="flex flex-col">
+                    <span>{pago.referencia}</span>
+                    {pago.autorizacion &&
+                    pago.autorizacion !== pago.referencia ? (
+                      <span className="text-xs text-muted-foreground">
+                        Aut. {pago.autorizacion}
+                      </span>
+                    ) : null}
+                  </div>
+                </TableCell>
+                <TableCell className="tabular-nums">
+                  {formatMoney(pago.importe, pago.moneda ?? currency)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      ) : null}
+      {vuelto > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          Vuelto:{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(vuelto, currency)}
+          </span>{" "}
+          · efectivo devuelto; en MovSynerPos no ocupa un medio de pago.
+        </p>
+      ) : null}
     </Section>
   );
 }
