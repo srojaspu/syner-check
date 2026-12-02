@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import path from "path";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
@@ -54,6 +55,13 @@ export default defineConfig({
         },
       },
     },
+  },
+  // UI tests (calendario, popovers, ruedas de hora) superan el limite por
+  // defecto de 5 s bajo la suite completa en paralelo. Un unico timeout
+  // global evita parches test por test; los casos mas lentos lo sobreescriben.
+  test: {
+    testTimeout: 15_000,
+    hookTimeout: 15_000,
   },
   server: {
     port: 5173,

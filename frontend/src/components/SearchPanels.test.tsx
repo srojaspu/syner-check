@@ -28,11 +28,15 @@ describe("RangePanel", () => {
         screen.getByRole("button", { name: "Elegir rango de fechas" }),
       );
       // Popover content renders in a portal on document.body, outside the
-      // render container, so query the whole document.
-      const popover = document.querySelector(
-        '[data-slot="popover-content"] [role="gridcell"]',
+      // render container, so query the whole document. El portal monta de
+      // forma asincrona: esperar evita una carrera bajo carga.
+      await waitFor(() =>
+        expect(
+          document.querySelector(
+            '[data-slot="popover-content"] [role="gridcell"]',
+          ),
+        ).not.toBeNull(),
       );
-      expect(popover).not.toBeNull();
       const refWarnings = errors.filter((args) =>
         args.some(
           (arg) =>
