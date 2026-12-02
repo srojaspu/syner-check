@@ -4,6 +4,8 @@ import {
   duracionLegible,
   etiquetaVentana,
   horaLocalAIso,
+  horasPorDefectoDeUnDia,
+  hoyLima,
   isoADiaLima,
   isoAHoraLocal,
   isoAHoraMinutoLima,
@@ -137,6 +139,34 @@ describe("ventana de logs POS", () => {
       minuto: "15",
     });
     expect(isoAHoraMinutoLima("no-es-fecha")).toBeNull();
+  });
+
+  it("propone día completo (00:00–23:59) para un día pasado", () => {
+    const ahora = new Date("2026-12-02T15:47:00-05:00");
+    const dia = hoyLima(new Date("2026-11-26T10:00:00-05:00"));
+
+    expect(horasPorDefectoDeUnDia(dia, ahora)).toEqual({
+      inicio: { hora: "00", minuto: "00" },
+      fin: { hora: "23", minuto: "59" },
+    });
+  });
+
+  it("si el día es hoy, termina en la hora actual de Perú", () => {
+    const ahora = new Date("2026-12-02T15:47:00-05:00");
+
+    expect(horasPorDefectoDeUnDia(hoyLima(ahora), ahora)).toEqual({
+      inicio: { hora: "00", minuto: "00" },
+      fin: { hora: "15", minuto: "47" },
+    });
+  });
+
+  it("si hoy es exactamente 00:00, usa 23:59 para no dejar un rango vacío", () => {
+    const ahora = new Date("2026-12-02T00:00:00-05:00");
+
+    expect(horasPorDefectoDeUnDia(hoyLima(ahora), ahora)).toEqual({
+      inicio: { hora: "00", minuto: "00" },
+      fin: { hora: "23", minuto: "59" },
+    });
   });
 
   it("compone día de calendario y hora en ISO con offset", () => {

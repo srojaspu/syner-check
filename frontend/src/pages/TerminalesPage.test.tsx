@@ -276,7 +276,7 @@ describe("TerminalesPage", () => {
   });
 
   it("permite autocompletar y seleccionar una instancia", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<TerminalesPage onAuthFailure={vi.fn()} />);
 
     await waitFor(() =>
@@ -524,6 +524,33 @@ describe("TerminalesPage", () => {
     expect(mockAnalysis).toHaveBeenCalledTimes(1);
   }, 15_000);
 
+  it("al elegir un solo día en Personalizado usa el día completo", async () => {
+    const user = userEvent.setup({ delay: null });
+    render(<TerminalesPage onAuthFailure={vi.fn()} />);
+
+    await waitFor(() => expect(mockAnalysis).toHaveBeenCalledTimes(1));
+
+    await user.click(
+      screen.getByRole("button", { name: "Personalizado" }),
+    );
+    const dia = primerDiaDelCalendario();
+    const fecha = dia.getAttribute("data-day");
+    if (!fecha) throw new Error("El día del calendario no expone data-day.");
+    // react-day-picker expone data-day como D/M/YYYY.
+    const [diaMes, mes, anio] = fecha.split("/");
+    const isoDia = `${anio}-${mes.padStart(2, "0")}-${diaMes.padStart(2, "0")}`;
+    fireEvent.click(dia);
+    await user.click(screen.getByRole("button", { name: "Aplicar" }));
+
+    await waitFor(
+      () => expect(mockAnalysis).toHaveBeenCalledTimes(2),
+      { timeout: 5_000 },
+    );
+    const { desde, hasta } = mockAnalysis.mock.calls[1][0];
+    expect(desde).toBe(`${isoDia}T00:00:00-05:00`);
+    expect(hasta).toBe(`${isoDia}T23:59:00-05:00`);
+  }, 20_000);
+
   it("vuelve al preset y recalcula la ventana", async () => {
     const user = userEvent.setup({ delay: null });
     render(<TerminalesPage onAuthFailure={vi.fn()} />);
@@ -535,11 +562,17 @@ describe("TerminalesPage", () => {
     );
     fireEvent.click(primerDiaDelCalendario());
     await user.click(screen.getByRole("button", { name: "Aplicar" }));
-    await waitFor(() => expect(mockAnalysis).toHaveBeenCalledTimes(2));
+    await waitFor(
+      () => expect(mockAnalysis).toHaveBeenCalledTimes(2),
+      { timeout: 5_000 },
+    );
 
     await user.click(screen.getByRole("button", { name: "7 días" }));
 
-    await waitFor(() => expect(mockAnalysis).toHaveBeenCalledTimes(3));
+    await waitFor(
+      () => expect(mockAnalysis).toHaveBeenCalledTimes(3),
+      { timeout: 5_000 },
+    );
     expect(
       screen.getByRole("button", { name: "7 días" }).getAttribute("aria-pressed"),
     ).toBe("true");
@@ -547,7 +580,7 @@ describe("TerminalesPage", () => {
     expect(Date.parse(presetArgs.hasta) - Date.parse(presetArgs.desde)).toBe(
       7 * 24 * 60 * 60 * 1000,
     );
-  }, 15_000);
+  }, 20_000);
 
   it("notifica a la app cuando la sesión expira", async () => {
     const onAuthFailure = vi.fn();

@@ -143,6 +143,35 @@ export function isoAHoraMinutoLima(
   return { hora: local.slice(11, 13), minuto: local.slice(14, 16) };
 }
 
+export interface HorasDeUnDia {
+  inicio: { hora: string; minuto: string };
+  fin: { hora: string; minuto: string };
+}
+
+/**
+ * Horas propuestas al elegir un solo día en el calendario.
+ *
+ * Un día pasado ya ocurrió completo (00:00–23:59). Si el día es hoy, el fin
+ * es la hora actual de Perú para no consultar el futuro. El caso 00:00 cae a
+ * 23:59 porque un rango de duración cero es inválido.
+ */
+export function horasPorDefectoDeUnDia(
+  dia: Date,
+  ahora: Date = new Date(),
+): HorasDeUnDia {
+  const inicio = { hora: "00", minuto: "00" };
+  const hoy = hoyLima(ahora);
+  const esHoy =
+    dia.getFullYear() === hoy.getFullYear() &&
+    dia.getMonth() === hoy.getMonth() &&
+    dia.getDate() === hoy.getDate();
+  const hora = isoAHoraMinutoLima(ahora.toISOString());
+  if (esHoy && hora && !(hora.hora === "00" && hora.minuto === "00")) {
+    return { inicio, fin: hora };
+  }
+  return { inicio, fin: { hora: "23", minuto: "59" } };
+}
+
 /** Compone un día del calendario y una hora de Perú en ISO con offset. */
 export function diaHoraLimaAIso(
   dia: Date,

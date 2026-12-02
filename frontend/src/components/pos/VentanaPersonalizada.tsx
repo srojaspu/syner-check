@@ -25,6 +25,7 @@ import {
 import { RuedaHora, type HoraMinuto } from "./RuedaHora";
 import {
   diaHoraLimaAIso,
+  horasPorDefectoDeUnDia,
   hoyLima,
   isoADiaLima,
   isoAHoraMinutoLima,
@@ -88,6 +89,14 @@ export function VentanaPersonalizada({
 
   const cambiarRango = useCallback((next: DateRange | undefined) => {
     setRango(next);
+    // Un clic en el calendario elige un día. Se propone ese día completo
+    // (o 00:00–ahora si es hoy) para no heredar las horas iguales de un
+    // preset de 24 h, que dejaban inválido el rango de un solo día.
+    if (next?.from && (!next.to || next.to.getTime() === next.from.getTime())) {
+      const horas = horasPorDefectoDeUnDia(next.from);
+      setInicio(horas.inicio);
+      setFin(horas.fin);
+    }
     setError(null);
   }, []);
 
