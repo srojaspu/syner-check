@@ -533,6 +533,8 @@ describe("TerminalesPage", () => {
     await user.click(
       screen.getByRole("button", { name: "Personalizado" }),
     );
+    // Sin limpiar, el clic extiende el rango del preset en vez de elegir un día.
+    await user.click(screen.getByRole("button", { name: "Limpiar" }));
     const dia = primerDiaDelCalendario();
     const fecha = dia.getAttribute("data-day");
     if (!fecha) throw new Error("El día del calendario no expone data-day.");
@@ -547,8 +549,17 @@ describe("TerminalesPage", () => {
       { timeout: 5_000 },
     );
     const { desde, hasta } = mockAnalysis.mock.calls[1][0];
+    // El preset inicial termina ahora: su fecha es el día actual de Perú.
+    const hoyIso = (mockAnalysis.mock.calls[0][0] as { hasta: string }).hasta.slice(
+      0,
+      10,
+    );
     expect(desde).toBe(`${isoDia}T00:00:00-05:00`);
-    expect(hasta).toBe(`${isoDia}T23:59:00-05:00`);
+    expect(hasta).toEqual(
+      isoDia === hoyIso
+        ? expect.stringMatching(new RegExp(`^${isoDia}T\\d{2}:\\d{2}:00-05:00$`))
+        : `${isoDia}T23:59:00-05:00`,
+    );
   }, 20_000);
 
   it("vuelve al preset y recalcula la ventana", async () => {
