@@ -32,6 +32,15 @@ class _ReaderVacio:
     def fetch_attempts(self, _id_venta: int) -> list[dict]:
         return []
 
+    def fetch_afectacion(self, _id_venta: int) -> dict:
+        return {
+            "disponible": True,
+            "venta": None,
+            "intentos": [],
+            "lineas": [],
+            "faltantes": [],
+        }
+
 
 @pytest.fixture()
 def autenticado(monkeypatch):

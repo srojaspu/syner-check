@@ -10,6 +10,7 @@ Solo lectura: nunca ejecuta procedimientos almacenados.
 
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Iterator
@@ -90,7 +91,7 @@ WITH Ufe AS (
     LEFT JOIN dbo.Cte C WITH (NOLOCK)
         ON C.Cliente = V.Cliente
     WHERE V.Empresa = 'PU'
-      AND V.Estatus IN ('CONCLUIDO', 'PENDIENTE')
+      AND V.Estatus IN ('CONCLUIDO', 'PENDIENTE', 'SINAFECTAR')
       AND {scope}
       AND V.Mov NOT IN (
             'RECIBO GIFT CARD', 'Reversion N-Credito', 'Reversion Vta',
@@ -187,10 +188,11 @@ INTELISIS_UFE_ONE_QUERY = _INTELISIS_UFE_BASE.format(scope=INTELISIS_UFE_SCOPE_I
 
 # --- Eje de ventas del ERP: los 4 estados -------------------------------
 #
-# El listado solo puede devolver CONCLUIDO/PENDIENTE (es el universo de
-# ``PUSP_ControlFac``). SINAFECTAR y CANCELADO existen en ``dbo.Venta`` y
-# son parte del total del eje, pero no tienen comprobante: se cuentan aparte
-# con estas dos consultas, sin joins de cliente ni de bitacora.
+# El listado devuelve CONCLUIDO/PENDIENTE (universo de ``PUSP_ControlFac``) y
+# ademas SINAFECTAR, para que se pueda filtrar y abrir su detalle de
+# afectacion. CANCELADO existe en ``dbo.Venta`` y es parte del total del eje,
+# pero no tiene comprobante: se cuenta aparte con estas dos consultas, sin
+# joins de cliente ni de bitacora.
 
 INTELISIS_UFE_RESUMEN_ERP_QUERY = f"""
 SELECT V.Estatus AS Estatus, COUNT(*) AS n
@@ -300,7 +302,7 @@ WITH Ufe AS (
     LEFT JOIN dbo.Cte C WITH (NOLOCK)
         ON C.Cliente = V.Cliente
     WHERE V.Empresa = 'PU'
-      AND V.Estatus IN ('CONCLUIDO', 'PENDIENTE')
+      AND V.Estatus IN ('CONCLUIDO', 'PENDIENTE', 'SINAFECTAR')
       AND V.Mov NOT IN (
             'RECIBO GIFT CARD', 'Reversion N-Credito', 'Reversion Vta',
             'SE-Boleta', 'SE-Factura', 'SE-Nota Credito', 'Recibo')
@@ -698,4 +700,305 @@ def _ufe_rows(cursor) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+# --- Afectacion de una venta: diagnostico SINAFECTAR / PENDIENTE ----------
+#
+# Se consulta por partes y cada bloque es opcional: el login de lectura puede
+# tener Venta pero no AfectarBitacora/SerieLote. Un bloque sin permiso no
+# invalida el resto; se informa en `faltantes` y la pantalla lo muestra.
+# `Accion='AFECTAR'` es obligatorio: la bitacora tambien registra GENERAR /
+# CONSECUTIVO / RESERVAR, que no son intentos de afectacion.
+
+INTELISIS_AFECTACION_QUERY = """
+SELECT
+    V.ID AS IDVenta,
+    V.Mov,
+    V.MovID,
+    V.Estatus,
+    V.Sucursal,
+    V.Almacen,
+    V.FechaEmision,
+    V.FechaRegistro,
+    V.FechaConclusion,
+    SucursalNombre = LTRIM(RTRIM(S.Nombre))
+FROM dbo.Venta V WITH (NOLOCK)
+LEFT JOIN dbo.Sucursal S WITH (NOLOCK)
+    ON S.Sucursal = V.Sucursal
+WHERE V.Empresa = 'PU'
+  AND V.ID = ?
+"""
+
+INTELISIS_AFECTACION_MOV_QUERY = """
+SELECT TOP 1 1 AS Generado
+FROM dbo.Mov WITH (NOLOCK)
+WHERE Empresa = 'PU' AND Modulo = 'VTAS' AND ID = ?
+"""
+
+INTELISIS_AFECTACION_INTENTOS_QUERY = """
+SELECT
+    A.ID,
+    A.Accion,
+    A.Base,
+    A.GenerarMov,
+    A.Usuario,
+    A.FechaRegistro,
+    A.Ok,
+    Motivo = LTRIM(RTRIM(M.Descripcion)),
+    Tipo = LTRIM(RTRIM(M.Tipo)),
+    Referencia = LTRIM(RTRIM(A.OkRef))
+FROM dbo.AfectarBitacora A WITH (NOLOCK)
+LEFT JOIN dbo.MensajeLista M WITH (NOLOCK)
+    ON M.Mensaje = A.Ok
+WHERE A.Modulo = 'VTAS'
+  AND A.ModuloID = ?
+  AND A.Accion = 'AFECTAR'
+ORDER BY A.FechaRegistro DESC, A.ID DESC
+"""
+
+# Respaldo si `MensajeLista` no esta otorgado: el codigo Ok sigue siendo util
+# (la pantalla muestra el numero y evita inventar la descripcion).
+INTELISIS_AFECTACION_INTENTOS_SIN_MENSAJE_QUERY = """
+SELECT
+    A.ID,
+    A.Accion,
+    A.Base,
+    A.GenerarMov,
+    A.Usuario,
+    A.FechaRegistro,
+    A.Ok,
+    Motivo = CAST(NULL AS varchar(255)),
+    Tipo = CAST(NULL AS varchar(50)),
+    Referencia = LTRIM(RTRIM(A.OkRef))
+FROM dbo.AfectarBitacora A WITH (NOLOCK)
+WHERE A.Modulo = 'VTAS'
+  AND A.ModuloID = ?
+  AND A.Accion = 'AFECTAR'
+ORDER BY A.FechaRegistro DESC, A.ID DESC
+"""
+
+# El lote se valida contra el almacen DEL DOCUMENTO (V.Sucursal/V.Almacen).
+# `SucursalesConLote` responde "donde si existe", que es la accion concreta
+# que el usuario necesita para corregirlo.
+INTELISIS_AFECTACION_LINEAS_QUERY = """
+SELECT
+    L.RenglonID,
+    L.Articulo,
+    L.SubCuenta,
+    L.SerieLote,
+    L.Cantidad,
+    ExisteEnAlmacen = CASE WHEN SL.Articulo IS NULL THEN 0 ELSE 1 END,
+    Existencia = ISNULL(SL.Existencia, 0),
+    SucursalesConLote = STUFF((
+        SELECT DISTINCT ', ' + CAST(SL2.Sucursal AS varchar(10))
+        FROM dbo.SerieLote SL2 WITH (NOLOCK)
+        WHERE SL2.Articulo = L.Articulo
+          AND SL2.SerieLote = L.SerieLote
+          AND ISNULL(SL2.SerieLote, '') <> ''
+        ORDER BY ', ' + CAST(SL2.Sucursal AS varchar(10))
+        FOR XML PATH('')), 1, 2, '')
+FROM dbo.SerieLoteMov L WITH (NOLOCK)
+JOIN dbo.Venta V WITH (NOLOCK)
+    ON V.ID = L.ID AND V.Empresa = 'PU'
+LEFT JOIN dbo.SerieLote SL WITH (NOLOCK)
+    ON SL.Sucursal = V.Sucursal
+   AND SL.Almacen = V.Almacen
+   AND SL.Articulo = L.Articulo
+   AND SL.SerieLote = L.SerieLote
+   AND SL.SubCuenta = L.SubCuenta
+WHERE L.Modulo = 'VTAS'
+  AND L.ID = ?
+ORDER BY L.RenglonID
+"""
+
+# Resuelve el codigo de `AfectarBitacora.Usuario` a un nombre legible. Es
+# opcional: sin este grant se muestra el codigo tal cual.
+INTELISIS_AFECTACION_USUARIOS_QUERY = """
+SELECT Usuario, Nombre = LTRIM(RTRIM(Nombre))
+FROM dbo.Usuario WITH (NOLOCK)
+WHERE Usuario IN ({placeholders})
+"""
+
+_OBJETO_DENEGADO_RE = re.compile(r"on the object '([^']+)'", re.IGNORECASE)
+
+
+def _objeto_denegado(exc: Exception) -> str | None:
+    """Nombre del objeto sin SELECT, o ``None`` si el error no es de permisos."""
+    mensaje = str(exc)
+    if "permission was denied" not in mensaje.lower():
+        return None
+    match = _OBJETO_DENEGADO_RE.search(mensaje)
+    return match.group(1) if match else "objeto de Intelisis"
+
+
+def _consulta_opcional(
+    sql: str, *params: Any
+) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """Ejecuta un bloque opcional: (filas, objeto_sin_permiso).
+
+    Un error que no sea de permisos se propaga: la pantalla no debe ocultar
+    una base caida como si fuera "falta de grant".
+    """
+    try:
+        return _query_dicts(sql, *params), None
+    except Exception as exc:  # noqa: BLE001 - se filtra por tipo de error
+        objeto = _objeto_denegado(exc)
+        if objeto is None:
+            raise
+        return None, objeto
+
+
+def _normalizar_afectacion_intento(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _to_int(row.get("ID")),
+        "accion": _to_str(row.get("Accion")),
+        "base": _to_str(row.get("Base")),
+        "generar_mov": _to_str(row.get("GenerarMov")),
+        "usuario": _to_str(row.get("Usuario")),
+        "usuario_nombre": "",
+        "fecha": _to_iso_datetime(row.get("FechaRegistro")),
+        "ok": None if row.get("Ok") is None else _to_int(row.get("Ok")),
+        "motivo": _to_str(row.get("Motivo")),
+        "tipo": _to_str(row.get("Tipo")),
+        "referencia": _to_str(row.get("Referencia")),
+    }
+
+
+def _normalizar_afectacion_linea(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "renglon": _to_int(row.get("RenglonID")),
+        "articulo": _to_str(row.get("Articulo")),
+        "sub_cuenta": _to_str(row.get("SubCuenta")),
+        "serie_lote": _to_str(row.get("SerieLote")),
+        "cantidad": _to_float(row.get("Cantidad")),
+        "existe_en_almacen": bool(_to_int(row.get("ExisteEnAlmacen"))),
+        "existencia": _to_float(row.get("Existencia")),
+        "sucursales_con_lote": _to_str(row.get("SucursalesConLote")),
+    }
+
+
+def _resolver_usuarios(
+    intentos: list[dict[str, Any]], faltantes: list[str]
+) -> None:
+    codigos = sorted(
+        {intento["usuario"] for intento in intentos if intento["usuario"]}
+    )
+    if not codigos:
+        return
+    placeholders = ",".join("?" for _ in codigos)
+    filas, falta = _consulta_opcional(
+        INTELISIS_AFECTACION_USUARIOS_QUERY.format(
+            placeholders=placeholders
+        ),
+        *codigos,
+    )
+    if falta is not None:
+        faltantes.append(falta)
+        return
+    nombres = {
+        _to_str(fila.get("Usuario")): _to_str(fila.get("Nombre"))
+        for fila in filas or []
+    }
+    for intento in intentos:
+        intento["usuario_nombre"] = nombres.get(intento["usuario"], "")
+
+
+def fetch_intelisis_afectacion(id_venta: int) -> dict[str, Any]:
+    """Diagnostico de afectacion de una venta.
+
+    ``disponible=False`` solo cuando ni siquiera se pudo leer ``Venta``
+    (p. ej. login sin permisos). Los bloques opcionales que fallan por
+    permisos se listan en ``faltantes`` y el resto se devuelve igual.
+    """
+    identificador = int(id_venta)
+    try:
+        filas = _query_dicts(INTELISIS_AFECTACION_QUERY, identificador)
+    except Exception as exc:  # noqa: BLE001 - se filtra por tipo de error
+        objeto = _objeto_denegado(exc)
+        if objeto is None:
+            raise
+        return {
+            "disponible": False,
+            "motivo": "sin_permiso",
+            "detalle": f"El login de lectura no tiene SELECT sobre {objeto}.",
+            "venta": None,
+            "intentos": [],
+            "lineas": [],
+            "faltantes": [objeto],
+        }
+
+    if not filas:
+        return {
+            "disponible": True,
+            "venta": None,
+            "movimiento_generado": None,
+            "intentos": [],
+            "intentos_disponibles": True,
+            "lineas": [],
+            "lineas_disponibles": True,
+            "faltantes": [],
+        }
+
+    crudo = filas[0]
+    faltantes: list[str] = []
+
+    mov_rows, falta_mov = _consulta_opcional(
+        INTELISIS_AFECTACION_MOV_QUERY, identificador
+    )
+    if falta_mov is not None:
+        faltantes.append(falta_mov)
+    movimiento_generado = None if mov_rows is None else bool(mov_rows)
+
+    intentos_rows, falta_intentos = _consulta_opcional(
+        INTELISIS_AFECTACION_INTENTOS_QUERY, identificador
+    )
+    if falta_intentos is not None:
+        faltantes.append(falta_intentos)
+        # Si lo que falta es MensajeLista, el codigo Ok sigue siendo valido.
+        intentos_rows, falta_respaldo = _consulta_opcional(
+            INTELISIS_AFECTACION_INTENTOS_SIN_MENSAJE_QUERY, identificador
+        )
+        if falta_respaldo is not None:
+            faltantes.append(falta_respaldo)
+    intentos_disponibles = intentos_rows is not None
+
+    lineas_rows, falta_lineas = _consulta_opcional(
+        INTELISIS_AFECTACION_LINEAS_QUERY, identificador
+    )
+    if falta_lineas is not None:
+        faltantes.append(falta_lineas)
+    lineas_disponibles = lineas_rows is not None
+
+    intentos = [
+        _normalizar_afectacion_intento(fila) for fila in intentos_rows or []
+    ]
+    _resolver_usuarios(intentos, faltantes)
+
+    fecha_registro = _to_iso_datetime(crudo.get("FechaRegistro"))
+    fecha_conclusion = _to_iso_datetime(crudo.get("FechaConclusion"))
+    venta = {
+        "IDVenta": _to_int(crudo.get("IDVenta")),
+        "Mov": _to_str(crudo.get("Mov")),
+        "MovID": _to_str(crudo.get("MovID")),
+        "Estatus": _to_str(crudo.get("Estatus")),
+        "Sucursal": _to_int(crudo.get("Sucursal")),
+        "Almacen": _to_str(crudo.get("Almacen")),
+        "FechaEmision": _to_iso_date(crudo.get("FechaEmision")),
+        "FechaRegistro": fecha_registro or None,
+        "FechaConclusion": fecha_conclusion or None,
+        "SucursalNombre": _to_str(crudo.get("SucursalNombre")),
+    }
+
+    return {
+        "disponible": True,
+        "venta": venta,
+        "movimiento_generado": movimiento_generado,
+        "intentos": intentos,
+        "intentos_disponibles": intentos_disponibles,
+        "lineas": [
+            _normalizar_afectacion_linea(fila) for fila in lineas_rows or []
+        ],
+        "lineas_disponibles": lineas_disponibles,
+        "faltantes": list(dict.fromkeys(faltantes)),
+    }
 

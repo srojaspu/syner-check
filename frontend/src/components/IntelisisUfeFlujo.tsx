@@ -50,8 +50,6 @@ interface Segmento {
   desc: string;
   /** Filtra la tabla en el servidor (solo estados que la API acepta). */
   filtrable?: boolean;
-  /** Acción propia del segmento (abre el diálogo de ventas sin documentar). */
-  accion?: "sin-documento";
 }
 
 const TONO_BARRA: Record<UfeTono, string> = {
@@ -100,14 +98,12 @@ function FilaSegmento({
   total,
   activo,
   onFiltrar,
-  onSinDocumento,
   onCerrar,
 }: {
   segmento: Segmento;
   total: number;
   activo: boolean;
   onFiltrar: (key: string) => void;
-  onSinDocumento?: () => void;
   onCerrar: () => void;
 }) {
   const contenido = (
@@ -132,20 +128,6 @@ function FilaSegmento({
           <span className="block text-xs leading-snug text-muted-foreground">
             {segmento.desc}
           </span>
-          {segmento.accion === "sin-documento" && onSinDocumento ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="mt-1.5 h-7 w-fit"
-              onClick={() => {
-                onCerrar();
-                onSinDocumento();
-              }}
-            >
-              Ver ventas sin documentar
-            </Button>
-          ) : null}
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-2">
@@ -355,7 +337,6 @@ function TarjetaEje({
                   total={total}
                   activo={segmento.key === seleccionado}
                   onFiltrar={onSeleccionar}
-                  onSinDocumento={onSinDocumento}
                   onCerrar={() => onAbierto(false)}
                 />
               ))}
@@ -370,6 +351,23 @@ function TarjetaEje({
             <p className="border-t border-border/60 pt-2 text-[11px] leading-snug text-muted-foreground">
               {pie}
             </p>
+          ) : null}
+
+          {onSinDocumento ? (
+            <div className="border-t border-border/60 pt-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="w-fit"
+                onClick={() => {
+                  onAbierto(false);
+                  onSinDocumento();
+                }}
+              >
+                Ver ventas sin documentar
+              </Button>
+            </div>
           ) : null}
 
           {seleccionado ? (
@@ -401,8 +399,8 @@ function TarjetaEje({
  *
  * El número grande es el total del eje y la leyenda muestra el desglose
  * completo (no solo el conteo sano). El ERP cuenta los cuatro estados de
- * `dbo.Venta`; la grilla, en cambio, solo puede devolver CONCLUIDO y
- * PENDIENTE, y por eso solo esos dos ofrecen filtro.
+ * `dbo.Venta`; la grilla devuelve CONCLUIDO, PENDIENTE y SINAFECTAR
+ * (CANCELADO queda fuera del listado y solo se cuenta en la tarjeta).
  */
 export function IntelisisUfeFlujo({
   kpis,
@@ -441,7 +439,6 @@ export function IntelisisUfeFlujo({
     tono: ERP_ESTADO_TONO[key],
     desc: ERP_ESTADO_DESC[key],
     filtrable: filtrablesErp.has(key),
-    accion: key === "SINAFECTAR" ? "sin-documento" : undefined,
   }));
 
   const generacion = (key: string) => cuenta(kpis.por_estado_generacion, key);

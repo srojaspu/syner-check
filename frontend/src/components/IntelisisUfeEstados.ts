@@ -56,9 +56,10 @@ export const ESTADOS_SUNAT: UfeEstadoSunat[] = [
 /* --- Eje ERP: los cuatro estados de `dbo.Venta` ------------------------- */
 
 /**
- * Estado de la venta en el ERP. El listado solo puede devolver CONCLUIDO y
- * PENDIENTE; SINAFECTAR y CANCELADO se cuentan en la tarjeta (no tienen
- * comprobante electrónico y por eso no aparecen en la grilla).
+ * Estado de la venta en el ERP. El listado devuelve CONCLUIDO, PENDIENTE y
+ * SINAFECTAR; CANCELADO se cuenta en la tarjeta pero no aparece en la grilla.
+ * SINAFECTAR no tiene comprobante electronico emitido, por eso no se puede
+ * consultar en SUNAT.
  */
 export const ERP_ESTADOS: UfeEstatusErp[] = [
   "CONCLUIDO",

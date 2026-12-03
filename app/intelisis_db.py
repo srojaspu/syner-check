@@ -16,6 +16,7 @@ from syner_check.config import (
     is_intelisis_configured,
 )
 from syner_check.intelisis_ufe_client import (
+    fetch_intelisis_afectacion,
     fetch_intelisis_ufe_attempts,
     fetch_intelisis_ufe_documento,
     fetch_intelisis_ufe_resumen_erp,
@@ -122,7 +123,26 @@ def fetch_ufe_sin_documento(
         ) from exc
 
 
+def fetch_afectacion(id_venta: int) -> dict[str, Any]:
+    """Diagnostico de afectacion de una venta (venta, intentos y lotes).
+
+    Los bloques sin permiso se informan en ``faltantes``; no se traducen a
+    UpstreamError para no tumbar el resto del detalle.
+    """
+    if not is_intelisis_configured():
+        raise UpstreamError("Intelisis no configurado.")
+    try:
+        return fetch_intelisis_afectacion(id_venta)
+    except UpstreamError:
+        raise
+    except Exception as exc:
+        raise UpstreamError(
+            f"Intelisis afectacion read failed: {type(exc).__name__}."
+        ) from exc
+
+
 __all__ = [
+    "fetch_afectacion",
     "fetch_ufe_attempts",
     "fetch_ufe_documento",
     "fetch_ufe_resumen_erp",

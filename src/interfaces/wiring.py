@@ -441,6 +441,31 @@ def intelisis_ufe_detail(id_venta: int, correlation_id: str = "") -> dict:
         )
 
 
+def intelisis_afectacion_detail(
+    id_venta: int, correlation_id: str = ""
+) -> dict:
+    """Diagnostico de afectacion de una venta (SynerPOS y UFE)."""
+    from app import intelisis_db
+    from src.application.afectacion import detalle_afectacion
+    from src.infrastructure.afectacion import AfectacionReaderAdapter
+
+    if not intelisis_db.intelisis_enabled():
+        raise HTTPException(503, "Intelisis no disponible.")
+    try:
+        return detalle_afectacion(
+            AfectacionReaderAdapter(),
+            id_venta=int(id_venta),
+            correlation_id=correlation_id,
+        )
+    except NotFoundError:
+        raise HTTPException(404, "Venta no encontrada en Intelisis.")
+    except UpstreamError:
+        logger.exception("Intelisis afectacion read failure")
+        raise HTTPException(
+            502, "No fue posible consultar la afectación en Intelisis."
+        )
+
+
 def intelisis_ufe_validate(
     id_venta: int, usuario: str, correlation_id: str = ""
 ) -> dict:

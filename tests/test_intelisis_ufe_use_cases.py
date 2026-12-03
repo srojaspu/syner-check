@@ -82,6 +82,34 @@ class _Reader:
             }
         ]
 
+    def fetch_afectacion(self, id_venta: int) -> dict:
+        fila = next(
+            (row for row in self.rows if row["IDVenta"] == id_venta), None
+        )
+        if fila is None:
+            return {"disponible": True, "venta": None}
+        return {
+            "disponible": True,
+            "venta": {
+                "IDVenta": fila["IDVenta"],
+                "Mov": fila["Mov"],
+                "MovID": fila["MovID"],
+                "Estatus": fila["Estatus"],
+                "Sucursal": fila["Sucursal"],
+                "Almacen": "A602",
+                "FechaEmision": fila["FechaEmision"],
+                "FechaRegistro": None,
+                "FechaConclusion": None,
+                "SucursalNombre": fila["SucursalNombre"],
+            },
+            "movimiento_generado": True,
+            "intentos": [],
+            "intentos_disponibles": True,
+            "lineas": [],
+            "lineas_disponibles": True,
+            "faltantes": [],
+        }
+
 
 class _Validator:
     def __init__(self, estado: str = "ACEPTADO") -> None:
@@ -879,6 +907,9 @@ class TestDetalle:
         assert out["venta"]["estado_generacion"] == "generado"
         assert out["estado_sunat"] == "SUNAT SIN CONSULTA"
         assert len(out["intentos"]) == 1
+        assert out["afectacion"]["disponible"] is True
+        assert out["afectacion"]["id_venta"] == 1
+        assert out["afectacion"]["estado"] == "concluida"
         intento = out["intentos"][0]
         assert intento["estado"] == "OK"
         assert intento["etapa"] == "FINALIZADO"

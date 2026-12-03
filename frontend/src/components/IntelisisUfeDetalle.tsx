@@ -7,6 +7,7 @@ import {
   Search01Icon,
 } from "@hugeicons/core-free-icons";
 import { puedeReenviar } from "./IntelisisUfeColumns";
+import { AfectacionIntelisis } from "./AfectacionIntelisis";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -139,6 +140,9 @@ export function IntelisisUfeDetalle({
   onClose: () => void;
 }) {
   const venta = detalle?.venta;
+  // SINAFECTAR no tiene comprobante emitido: consultarlo en SUNAT daria un
+  // falso "no encontrado". El backend tambien lo rechaza (tipo_sunat vacio).
+  const puedeValidarSunat = Boolean(venta?.tipo_sunat && venta?.comprobante);
   return (
     <Sheet
       open={open}
@@ -182,29 +186,31 @@ export function IntelisisUfeDetalle({
             </SheetHeader>
 
             <div className="flex flex-wrap gap-2 px-6">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={validando !== null}
-                onClick={() => onValidar(venta.id_venta)}
-                title="Consulta este comprobante en SUNAT"
-              >
-                {validando === venta.id_venta ? (
-                  <HugeiconsIcon
-                    icon={Loading02Icon}
-                    size={15}
-                    strokeWidth={2}
-                    className="animate-spin"
-                    aria-hidden
-                  />
-                ) : (
-                  <HugeiconsIcon icon={Search01Icon} size={15} strokeWidth={2} aria-hidden />
-                )}{" "}
-                {validando === venta.id_venta
-                  ? "Consultando…"
-                  : "Validar en SUNAT"}
-              </Button>
+              {puedeValidarSunat ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={validando !== null}
+                  onClick={() => onValidar(venta.id_venta)}
+                  title="Consulta este comprobante en SUNAT"
+                >
+                  {validando === venta.id_venta ? (
+                    <HugeiconsIcon
+                      icon={Loading02Icon}
+                      size={15}
+                      strokeWidth={2}
+                      className="animate-spin"
+                      aria-hidden
+                    />
+                  ) : (
+                    <HugeiconsIcon icon={Search01Icon} size={15} strokeWidth={2} aria-hidden />
+                  )}{" "}
+                  {validando === venta.id_venta
+                    ? "Consultando…"
+                    : "Validar en SUNAT"}
+                </Button>
+              ) : null}
               {reenvioHabilitado && onReenviar && puedeReenviar(venta) ? (
                 <Button
                   type="button"
@@ -298,6 +304,13 @@ export function IntelisisUfeDetalle({
                     </span>
                   )}
                 </p>
+              </Section>
+
+              <Section title="Afectación en Intelisis">
+                <AfectacionIntelisis
+                  key={detalle?.afectacion?.id_venta ?? detalle?.id_venta}
+                  data={detalle?.afectacion ?? null}
+                />
               </Section>
 
               <Section title={`Intentos del generador (${detalle?.intentos.length ?? 0})`}>

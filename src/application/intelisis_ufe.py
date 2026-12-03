@@ -23,6 +23,7 @@ import time
 from datetime import datetime
 from typing import Any, Sequence
 
+from src.application.afectacion import detalle_afectacion
 from src.application.intelisis_ufe_filas import (
     MAX_FILAS_LISTADO,
     aplica_filtros,
@@ -408,6 +409,27 @@ def detalle_ufe(
     fila = fila_documento(rows[0], momento)
     _clasificar_sunat([fila], sunat_store, sunat_ruc)
     intentos = [fila_intento(item) for item in reader.fetch_attempts(id_venta)]
+    # El diagnostico de afectacion es un extra: si la bitacora no tiene
+    # grants o falla, la trazabilidad del generador sigue disponible.
+    try:
+        afectacion = detalle_afectacion(
+            reader, id_venta=int(id_venta), correlation_id=correlation_id
+        )
+    except NotFoundError:
+        afectacion = None
+    except Exception:  # noqa: BLE001 - no debe tumbar el detalle
+        logger.warning(
+            "Intelisis UFE afectacion failed correlation_id=%s id_venta=%d",
+            correlation_id,
+            int(id_venta),
+            exc_info=True,
+        )
+        afectacion = {
+            "disponible": False,
+            "id_venta": int(id_venta),
+            "motivo": "error",
+            "detalle": "No se pudo leer la afectación en Intelisis.",
+        }
     logger.info(
         "Intelisis UFE detail correlation_id=%s id_venta=%d documento=%s intentos=%d",
         correlation_id,
@@ -419,6 +441,7 @@ def detalle_ufe(
         "id_venta": int(id_venta),
         "venta": fila,
         "intentos": intentos,
+        "afectacion": afectacion,
         "sunat": fila.get("sunat"),
         "estado_sunat": fila["estado_sunat"],
     }

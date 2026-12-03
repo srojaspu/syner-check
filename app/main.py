@@ -58,6 +58,7 @@ from src.interfaces.wiring import (
     sunat_worker_pair,
 )
 from .routers.intelisis_ufe import router as intelisis_ufe_router
+from .routers.intelisis_venta import router as intelisis_venta_router
 from .routers.pos_logs import router as pos_logs_router
 from .config import (
     ALLOWED_ORIGINS,
@@ -270,6 +271,7 @@ app.add_middleware(
 )
 app.mount("/static", StaticFiles(directory=BASE_DIR / "app" / "static"), name="static")
 app.include_router(intelisis_ufe_router)
+app.include_router(intelisis_venta_router)
 app.include_router(pos_logs_router)
 
 

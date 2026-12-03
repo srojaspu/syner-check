@@ -24,6 +24,7 @@ import {
   voucherSelectionKey,
 } from "@/components/columns";
 import { useDocument } from "@/hooks/useDocument";
+import { useAfectacion } from "@/hooks/useAfectacion";
 import { useVouchers, type SearchMode } from "@/hooks/useVouchers";
 import { useOperations } from "@/operations/OperationsContext";
 
@@ -226,6 +227,16 @@ export default function ComprobantesPage({
       flow_states: freshRow.flow_states ?? detail.document.flow_states,
     };
   }, [detail.document, vouchers.rows]);
+
+  const intelisisId = useMemo(() => {
+    const raw = (activeDetailDocument?.intelisis ?? null) as Record<
+      string,
+      unknown
+    > | null;
+    const id = Number(raw?.IntelisisID ?? 0);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  }, [activeDetailDocument]);
+  const afectacion = useAfectacion(intelisisId, onAuthFailure);
 
   const refreshRows = () => {
     // Do not reset SUNAT state here: this callback runs at the end of the
@@ -587,6 +598,9 @@ export default function ComprobantesPage({
         validatingSunat={operationActive || sunat.refreshing}
         sendingMovSynerPos={operationActive || movsynerpos.refreshing}
         deletingMovSynerPos={deleteBusy}
+        afectacion={afectacion.data}
+        afectacionLoading={afectacion.loading}
+        afectacionError={afectacion.error}
         onCopy={() => void copyNumber()}
         onValidateSunat={(doc) => {
           void sunat.runBatch([doc], refreshRows, "todos");

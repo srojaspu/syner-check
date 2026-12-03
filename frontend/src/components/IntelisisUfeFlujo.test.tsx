@@ -42,6 +42,7 @@ function kpis(overrides: Partial<IntelisisUfeKpis> = {}): IntelisisUfeKpis {
     por_estatus_listado: [
       { key: "CONCLUIDO", count: 409 },
       { key: "PENDIENTE", count: 8 },
+      { key: "SINAFECTAR", count: 16 },
     ],
     por_estado_generacion: [{ key: "generado", count: 409 }],
     por_estado_sunat: [{ key: "SUNAT SIN CONSULTA", count: 417 }],
@@ -151,20 +152,34 @@ describe("IntelisisUfeFlujo · tarjeta ERP", () => {
     expect(screen.queryByText("Intelisis · desglose")).toBeNull();
   });
 
-  it("SINAFECTAR abre el diálogo y no aplica un filtro", async () => {
-    const { onAlternar, onSinDocumento } = renderFlujo();
+  it("SINAFECTAR filtra la tabla como los demás estados del ERP", async () => {
+    const { onAlternar } = renderFlujo();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Intelisis: ver desglose" }),
     );
     fireEvent.click(
-      await screen.findByRole("button", {
+      await screen.findByRole("button", { name: /^Sin afectar/ }),
+    );
+
+    expect(onAlternar).toHaveBeenCalledWith("estatus", "SINAFECTAR");
+    expect(screen.queryByText("Intelisis · desglose")).toBeNull();
+  });
+
+  it("el diálogo de ventas sin documentar sigue en el pie del desglose", async () => {
+    const { onSinDocumento } = renderFlujo();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Intelisis: ver desglose" }),
+    );
+    await screen.findByText("Intelisis · desglose");
+    fireEvent.click(
+      within(panel()).getByRole("button", {
         name: "Ver ventas sin documentar",
       }),
     );
 
     expect(onSinDocumento).toHaveBeenCalledTimes(1);
-    expect(onAlternar).not.toHaveBeenCalled();
     // El diálogo lo abre la página; el popover se cierra para no taparlo.
     expect(screen.queryByText("Intelisis · desglose")).toBeNull();
   });

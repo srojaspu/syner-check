@@ -277,7 +277,7 @@ export function intelisisUfeColumns(
     },
     {
       id: "intentos",
-      header: "Intentos",
+      header: "Intentos UFE",
       accessorFn: (doc) => doc.intentos,
       meta: { priority: "xl" },
       cell: ({ row }) => {
@@ -285,7 +285,7 @@ export function intelisisUfeColumns(
         return (
           <span
             className="tabular-nums"
-            title={`último ${doc.ultimo_intento || "—"}`}
+            title={`Intentos del generador UFE; último: ${doc.ultimo_intento || "—"}`}
           >
             {doc.intentos}
           </span>

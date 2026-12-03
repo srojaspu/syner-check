@@ -1,4 +1,5 @@
 import type {
+  AfectacionVenta,
   DocumentResponse,
   IntelisisReenvioCola,
   IntelisisReenvioResolucion,
@@ -225,6 +226,23 @@ export function getIntelisisUfeDetalle(
   signal?: AbortSignal,
 ): Promise<IntelisisUfeDetalle> {
   return api(`/api/intelisis/ufe/${encodeURIComponent(idVenta)}`, { signal });
+}
+
+/**
+ * Diagnostico de afectacion de una venta (pestanas SynerPos e Intelisis UFE).
+ *
+ * Devuelve la venta, los intentos de `AfectarBitacora` y las lineas con su
+ * lote. Si faltan grants, `disponible=false` o `faltantes` explica que falta;
+ * nunca se inventa un motivo.
+ */
+export function getAfectacionVenta(
+  idVenta: number,
+  signal?: AbortSignal,
+): Promise<AfectacionVenta> {
+  return api(
+    `/api/intelisis/ventas/${encodeURIComponent(idVenta)}/afectacion`,
+    { signal },
+  );
 }
 
 /**

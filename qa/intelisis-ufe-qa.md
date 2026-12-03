@@ -134,6 +134,11 @@ Qué cambia: la tarjeta de Intelisis muestra el **total real del eje** (los cuat
 `dbo.Venta`), su desglose y un puente con los documentos del listado. La grilla no cambia:
 sigue mostrando solo documentos electrónicos (CONCLUIDO/PENDIENTE).
 
+> **Actualización 2026-12-03:** el listado ahora también devuelve **SINAFECTAR** para que se
+> pueda filtrar desde la tarjeta y abrir su detalle (motivo, intentos, usuario y lote/almacén).
+> CANCELADO sigue fuera. Las métricas del Validador y de SUNAT se siguen calculando solo sobre
+> CONCLUIDO/PENDIENTE: SINAFECTAR no tiene comprobante emitido y no es consultable en SUNAT.
+
 Medición de solo lectura, misma ventana del corte:
 
 | Período | Ventas del eje | CONCLUIDO | PENDIENTE | SINAFECTAR | CANCELADO | Documentos en la grilla |
@@ -147,8 +152,10 @@ Comprobaciones:
   todas las ventas del día.
 - `417 = 409 + 8`: el listado coincide con los dos estados que sí tienen comprobante.
 - `19.036 = 18.601 + 35 + 304 + 96`: el desglose cierra también en el período largo.
-- **SINAFECTAR (304)** no está en el listado porque no tiene comprobante electrónico: no se
+- **SINAFECTAR (304)** no estaba en el listado porque no tiene comprobante electrónico: no se
   puede validar en SUNAT ni reenviar. Se consulta en el diálogo "Ventas sin documentar".
+  Desde el 2026-12-03 también aparece en la grilla (con documento estimado) para ver su
+  detalle de afectación; el diálogo sigue disponible en el pie del desglose.
 - **CANCELADO (96)** solo se informa; no forma parte del listado.
 
 Situación documental de las 304 ventas SINAFECTAR: **288** sin ninguna fila en la bitácora y

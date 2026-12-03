@@ -174,7 +174,11 @@ def fila_documento(row: Mapping[str, Any], ahora: datetime) -> dict[str, Any]:
         "hash": texto(row.get("HashSalida")),
         "archivo_out": texto(row.get("ArchivoOut")),
         "procedimiento": texto(row.get("Procedimiento")),
-        "tipo_sunat": dominio.TIPO_DOCUMENTO_SUNAT.get(tipo_documento_pu, ""),
+        "tipo_sunat": (
+            ""
+            if texto(row.get("Estatus")).upper() == "SINAFECTAR"
+            else dominio.TIPO_DOCUMENTO_SUNAT.get(tipo_documento_pu, "")
+        ),
         "sunat": None,
         "estado_sunat": dominio.SUNAT_SIN_CONSULTA,
         "reenvio": None,
@@ -287,14 +291,26 @@ def resumen(filas: list[dict[str, Any]]) -> dict[str, Any]:
     venta PENDIENTE sin registro todavia no debia pasar por el generador, asi
     que se informa aparte en ``pendientes_conclusion``. Antes se contaba por
     ``estado_generacion`` y las PENDIENTE inflaban el "sin traza".
+
+    Las metricas del generador y de SUNAT se calculan solo sobre las ventas
+    **con documento electronico** (CONCLUIDO/PENDIENTE). El listado tambien
+    devuelve SINAFECTAR (para poder verlas y abrir su detalle), pero esas no
+    pasaron por el generador ni se pueden consultar en SUNAT.
     """
-    conformes = sum(1 for f in filas if f["resultado"] == "CONFORME")
-    sin_traza = sum(1 for f in filas if dominio.es_sin_traza(f))
+    documentadas = [
+        fila
+        for fila in filas
+        if texto(fila.get("estatus_erp")).upper() in ("CONCLUIDO", "PENDIENTE")
+    ]
+    conformes = sum(1 for f in documentadas if f["resultado"] == "CONFORME")
+    sin_traza = sum(1 for f in documentadas if dominio.es_sin_traza(f))
     pendientes_conclusion = sum(
-        1 for f in filas if dominio.es_pendiente_conclusion(f)
+        1 for f in documentadas if dominio.es_pendiente_conclusion(f)
     )
     sin_cobertura = sum(
-        1 for f in filas if f["estado_sunat"] == dominio.SUNAT_SIN_CONSULTA
+        1
+        for f in documentadas
+        if f["estado_sunat"] == dominio.SUNAT_SIN_CONSULTA
     )
     por_sucursal: dict[int, dict[str, Any]] = {}
     for fila in filas:
@@ -312,22 +328,25 @@ def resumen(filas: list[dict[str, Any]]) -> dict[str, Any]:
         if fila["resultado"] != "CONFORME":
             item["incidencias"] += 1
     return {
-        "total": len(filas),
+        "total": len(documentadas),
         "conformes": conformes,
-        "con_incidencia": len(filas) - conformes,
+        "con_incidencia": len(documentadas) - conformes,
         "sin_traza": sin_traza,
         "pendientes_conclusion": pendientes_conclusion,
-        "en_espera": sum(1 for f in filas if dominio.es_en_espera(f)),
-        "no_aplica": sum(1 for f in filas if dominio.es_no_aplica(f)),
+        "en_espera": sum(1 for f in documentadas if dominio.es_en_espera(f)),
+        "no_aplica": sum(1 for f in documentadas if dominio.es_no_aplica(f)),
         "sin_cobertura_sunat": sin_cobertura,
         # Documentos que SUNAT puede consultar (los que tienen tipo valido).
-        "sunat_consultables": sum(1 for f in filas if f.get("tipo_sunat")),
-        # Lo que la grilla puede devolver: los dos estados con documento.
+        "sunat_consultables": sum(
+            1 for f in documentadas if f.get("tipo_sunat")
+        ),
+        # Lo que la grilla puede devolver: incluye SINAFECTAR para que se
+        # pueda filtrar y abrir su detalle (no tiene comprobante).
         "por_estatus_listado": _por_campo(filas, "estatus_erp"),
-        "por_estado_generacion": _por_campo(filas, "estado_generacion"),
-        "por_estado_sunat": _por_campo(filas, "estado_sunat"),
-        "por_generador": dominio.resumen_por_generador(filas),
-        "por_incidencia": dominio.resumen_por_incidencia(filas),
+        "por_estado_generacion": _por_campo(documentadas, "estado_generacion"),
+        "por_estado_sunat": _por_campo(documentadas, "estado_sunat"),
+        "por_generador": dominio.resumen_por_generador(documentadas),
+        "por_incidencia": dominio.resumen_por_incidencia(documentadas),
         "por_sucursal": sorted(
             por_sucursal.values(), key=lambda item: item["sucursal"]
         ),

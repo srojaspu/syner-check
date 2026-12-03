@@ -29,7 +29,8 @@ import {
 } from "@/components/ui/table";
 import { formatDateTime, formatMoney } from "../api/format";
 import { desglosarPagos } from "../api/pagos";
-import type { Voucher } from "../api/types";
+import type { AfectacionVenta, Voucher } from "../api/types";
+import { AfectacionIntelisis } from "./AfectacionIntelisis";
 
 function sunatBadge(doc: Voucher): {
   label: string;
@@ -60,6 +61,22 @@ function Field({ label, value }: { label: string; value: ReactNode }) {
     </div>
   );
 }
+
+/** Estatus de Intelisis en el encabezado (el detalle vive en la ficha). */
+const INTELISIS_BADGE: Record<
+  string,
+  { label: string; variant: "default" | "secondary" | "outline"; className?: string }
+> = {
+  CONCLUIDO: { label: "Concluida", variant: "default" },
+  PENDIENTE: {
+    label: "Pendiente",
+    variant: "outline",
+    className:
+      "border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  },
+  SINAFECTAR: { label: "Sin afectar", variant: "secondary" },
+  CANCELADO: { label: "Cancelada", variant: "outline", className: "text-muted-foreground" },
+};
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -207,6 +224,9 @@ export function DetailDrawer({
   validatingSunat = false,
   sendingMovSynerPos = false,
   deletingMovSynerPos = false,
+  afectacion = null,
+  afectacionLoading = false,
+  afectacionError = null,
   onCopy,
   onValidateSunat,
   onSendMovSynerPos,
@@ -221,6 +241,10 @@ export function DetailDrawer({
   validatingSunat?: boolean;
   sendingMovSynerPos?: boolean;
   deletingMovSynerPos?: boolean;
+  /** Diagnostico de afectacion en Intelisis (solo si el doc esta alla). */
+  afectacion?: AfectacionVenta | null;
+  afectacionLoading?: boolean;
+  afectacionError?: string | null;
   onCopy: () => void;
   onValidateSunat?: (doc: Voucher) => void;
   onSendMovSynerPos?: (doc: Voucher) => void;
@@ -230,6 +254,17 @@ export function DetailDrawer({
   const currency = document?.currency?.isoCode ?? "PEN";
   const emitted = formatDateTime(document?.createdDate, document?.date);
   const sunat = document ? sunatBadge(document) : null;
+  const intelisisRaw = (document?.intelisis ?? null) as Record<
+    string,
+    unknown
+  > | null;
+  const intelisisId = Number(intelisisRaw?.IntelisisID ?? 0);
+  const estatusIntelisis = String(
+    intelisisRaw?.EstatusIntelisis ?? "",
+  )
+    .trim()
+    .toUpperCase();
+  const intelisisBadge = INTELISIS_BADGE[estatusIntelisis];
   const isSunatAccepted =
     (document?.sunat?.estado ?? "").trim().toUpperCase() === "ACEPTADO";
   const isInMovSynerPos = document?.in_sql === true;
@@ -275,6 +310,15 @@ export function DetailDrawer({
                 {typeof document.in_sql === "boolean" ? (
                   <Badge variant={document.in_sql ? "secondary" : "outline"}>
                     {document.in_sql ? "En MovSynerPos" : "Falta en MovSynerPos"}
+                  </Badge>
+                ) : null}
+                {intelisisBadge ? (
+                  <Badge
+                    variant={intelisisBadge.variant}
+                    className={intelisisBadge.className}
+                    title={`Estatus en Intelisis: ${estatusIntelisis}`}
+                  >
+                    Intelisis: {intelisisBadge.label}
                   </Badge>
                 ) : null}
                 {sunat ? (
@@ -444,6 +488,16 @@ export function DetailDrawer({
                 </Alert>
               )}
             </div>
+            {intelisisId > 0 ? (
+              <div className="border-t border-border/60 px-6 pt-4">
+                <AfectacionIntelisis
+                  key={intelisisId}
+                  data={afectacion}
+                  loading={afectacionLoading}
+                  error={afectacionError}
+                />
+              </div>
+            ) : null}
             <div className="flex flex-col gap-6 px-6 pb-6">
               <ItemsTable doc={document} />
               <TaxesTable doc={document} />

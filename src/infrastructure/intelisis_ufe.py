@@ -88,3 +88,16 @@ class IntelisisUfeReaderAdapter:
             raise UpstreamError(
                 f"Intelisis UFE read failed: {type(exc).__name__}."
             ) from exc
+
+    def fetch_afectacion(self, id_venta: int) -> dict[str, Any]:
+        """Diagnostico de afectacion de la misma venta (puede degradar)."""
+        from app import intelisis_db
+
+        try:
+            return intelisis_db.fetch_afectacion(id_venta)
+        except UpstreamError:
+            raise
+        except Exception as exc:
+            raise UpstreamError(
+                f"Intelisis afectacion read failed: {type(exc).__name__}."
+            ) from exc

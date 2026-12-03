@@ -65,6 +65,23 @@ class IntelisisUfeReader(Protocol):
         """Ventas SINAFECTAR del periodo (sin comprobante emitido)."""
         ...
 
+    def fetch_afectacion(self, id_venta: int) -> dict:
+        """Diagnostico de afectacion (venta, intentos y lotes)."""
+        ...
+
+
+class AfectacionReader(Protocol):
+    """Lectura del diagnostico de afectacion de una venta de Intelisis.
+
+    Devuelve un dict con la venta, los intentos de ``dbo.AfectarBitacora``
+    (``Accion='AFECTAR'``) y las lineas con su lote. Los objetos a los que el
+    login no tenga acceso se informan en ``faltantes``; el puerto nunca
+    inventa datos.
+    """
+
+    def fetch_afectacion(self, id_venta: int) -> dict:
+        ...
+
 
 class IntelisisReenvioQueue(Protocol):
     """Cola de reenvios del ERP (``dbo.FE_Reenvio`` de PUnidas).

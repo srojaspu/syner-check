@@ -526,11 +526,107 @@ export interface IntelisisUfeIntento {
   tipo_movimiento: string;
 }
 
+/* --- Diagnostico de afectacion en Intelisis (SINAFECTAR / PENDIENTE) ----- */
+
+export type AfectacionEstado =
+  | "concluida"
+  | "pendiente"
+  | "sin_afectar"
+  | "cancelada"
+  | "desconocida";
+
+export type AfectacionCausa =
+  | "lote_fuera_almacen"
+  | "error_afectacion"
+  | "sin_intentos"
+  | "parcial"
+  | "ok"
+  | "desconocida";
+
+export interface AfectacionIntento {
+  id: number;
+  accion: string;
+  base: string;
+  generar_mov: string;
+  usuario: string;
+  usuario_nombre: string;
+  fecha: string;
+  ok: number | null;
+  motivo: string;
+  tipo: string;
+  referencia: string;
+  exito: boolean;
+}
+
+export interface AfectacionLinea {
+  renglon: number;
+  articulo: string;
+  sub_cuenta: string;
+  serie_lote: string;
+  cantidad: number;
+  existe_en_almacen: boolean;
+  existencia: number;
+  sucursales_con_lote: string;
+}
+
+/**
+ * Por que una venta esta SINAFECTAR o PENDIENTE en Intelisis.
+ *
+ * `disponible=false` cuando el login de lectura no pudo acceder ni a
+ * `dbo.Venta`; en ese caso solo viajan `motivo` y `detalle`. Si faltan
+ * objetos secundarios (bitacora, lotes), `faltantes` los lista y el resto
+ * del diagnostico se muestra igual.
+ */
+export interface AfectacionVenta {
+  disponible: boolean;
+  id_venta: number;
+  motivo?: string;
+  detalle?: string;
+  datos_completos?: boolean;
+  faltantes?: string[];
+  estatus?: string;
+  estado?: AfectacionEstado;
+  causa?: AfectacionCausa;
+  diagnostico?: string;
+  mov?: string;
+  mov_id?: string;
+  sucursal?: number;
+  sucursal_nombre?: string;
+  almacen?: string;
+  fecha_emision?: string;
+  fecha_registro?: string | null;
+  fecha_conclusion?: string | null;
+  movimiento_generado?: boolean | null;
+  intentos?: number;
+  intentos_fallidos?: number;
+  intentos_exitosos?: number;
+  intentos_disponibles?: boolean;
+  lineas_disponibles?: boolean;
+  primer_intento?: string | null;
+  ultimo_intento?: string | null;
+  ultimo_usuario?: string;
+  ultimo_usuario_nombre?: string;
+  ultimo_ok?: number | null;
+  ultimo_motivo?: string;
+  ultimo_tipo?: string;
+  ultimo_ref?: string;
+  ultimo_fallo_ok?: number | null;
+  ultimo_fallo_motivo?: string;
+  ultimo_fallo_tipo?: string;
+  ultimo_fallo_ref?: string;
+  ultimo_fallo_fecha?: string | null;
+  lineas?: AfectacionLinea[];
+  lineas_con_problema?: number;
+  intentos_detalle?: AfectacionIntento[];
+}
+
 /** Trazabilidad de un comprobante (lo que muestra el drawer). */
 export interface IntelisisUfeDetalle {
   id_venta: number;
   venta: IntelisisUfeRow;
   intentos: IntelisisUfeIntento[];
+  /** Diagnostico de afectacion en el ERP (SINAFECTAR/PENDIENTE). */
+  afectacion?: AfectacionVenta | null;
   sunat: { estado: string; consultado: string } | null;
   estado_sunat: UfeEstadoSunat;
 }
