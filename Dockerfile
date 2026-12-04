@@ -35,7 +35,15 @@ COPY src ./src
 COPY scripts ./scripts
 COPY --from=frontend-build /repo/app/static/frontend ./app/static/frontend
 
-RUN pip install --no-cache-dir . \
+# Instala las versiones exactas de uv.lock, no las ultimas de PyPI: un
+# rebuild no debe cambiar dependencias por su cuenta (opentelemetry-api
+# 1.46.0 rompio fastapi 0.165.1; ver el pin en pyproject.toml).
+RUN pip install --no-cache-dir uv \
+    && uv export --frozen --no-dev --no-emit-project --output-file /tmp/requirements.txt \
+    && pip install --no-cache-dir -r /tmp/requirements.txt \
+    && pip install --no-cache-dir --no-deps . \
+    && pip uninstall -y uv \
+    && rm -f /tmp/requirements.txt \
     && useradd --create-home --shell /usr/sbin/nologin appuser \
     && chown -R appuser:appuser /app
 

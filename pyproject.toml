@@ -5,6 +5,11 @@ description = "Consulta web de comprobantes SynerCOM con FastAPI y Google Worksp
 requires-python = ">=3.13"
 dependencies = [
   "fastapi>=0.116,<1",
+  # fastapi 0.165.1 llama opentelemetry._logs.get_logger() con argumentos
+  # posicionales; opentelemetry-api 1.46.0 los volvio keyword-only y rompe
+  # cada request (healthcheck en 500 -> Swarm hace rollback del deploy).
+  # Quitar el techo cuando fastapi publique la correccion.
+  "opentelemetry-api>=1.44,<1.46",
   "uvicorn[standard]>=0.35,<1",
   "authlib>=1.6,<2",
   "itsdangerous>=2.2,<3",
