@@ -66,6 +66,21 @@ def _normalizar_linea(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _normalizar_transito(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id_inv": dominio.entero(row.get("id_inv")),
+        "mov_id": dominio.texto(row.get("mov_id")),
+        "fecha_emision": dominio.texto(row.get("fecha_emision")),
+        "sucursal": dominio.entero(row.get("sucursal")),
+        "almacen_origen": dominio.texto(row.get("almacen_origen")),
+        "almacen_destino": dominio.texto(row.get("almacen_destino")),
+        "articulo": dominio.texto(row.get("articulo")),
+        "sub_cuenta": dominio.texto(row.get("sub_cuenta")),
+        "serie_lote": dominio.texto(row.get("serie_lote")),
+        "cantidad": dominio.numero(row.get("cantidad")),
+    }
+
+
 def construir_afectacion(
     venta: Mapping[str, Any],
     intentos: Sequence[Mapping[str, Any]],
@@ -75,13 +90,38 @@ def construir_afectacion(
     faltantes: Sequence[str] = (),
     intentos_disponibles: bool = True,
     lineas_disponibles: bool = True,
+    transitos: Sequence[Mapping[str, Any]] = (),
+    transitos_disponibles: bool = True,
 ) -> dict[str, Any]:
     """Arma el diagnostico completo (funcion pura, testeable sin SQL)."""
     estatus = dominio.texto(venta.get("estatus"))
     estado = dominio.clasificar_estado(estatus, movimiento_generado)
     resumen = dominio.resumir_intentos(intentos)
-    lineas_normalizadas = [_normalizar_linea(linea) for linea in lineas]
-    problemas = dominio.lineas_con_problema(lineas_normalizadas)
+    lineas_base = [_normalizar_linea(linea) for linea in lineas]
+    transitos_normalizados = (
+        [_normalizar_transito(t) for t in transitos]
+        if estado not in (dominio.ESTADO_CONCLUIDA, dominio.ESTADO_CANCELADA)
+        else []
+    )
+    lineas_normalizadas, transitos_pendientes = dominio.asociar_transitos_a_lineas(
+        lineas_base, transitos_normalizados
+    )
+    problemas = (
+        []
+        if estado in (dominio.ESTADO_CONCLUIDA, dominio.ESTADO_CANCELADA)
+        else dominio.lineas_con_problema(lineas_normalizadas)
+    )
+    lineas_con_transito = sum(
+        1 for linea in problemas if linea.get("transitos_pendientes")
+    )
+    lineas_con_transito_lote = sum(
+        1
+        for linea in problemas
+        if any(
+            t.get("coincide_lote")
+            for t in (linea.get("transitos_pendientes") or ())
+        )
+    )
     diagnostico, causa = dominio.construir_diagnostico(
         estado,
         almacen=venta.get("almacen"),
@@ -114,6 +154,7 @@ def construir_afectacion(
         "intentos_exitosos": resumen["intentos_exitosos"],
         "intentos_disponibles": intentos_disponibles,
         "lineas_disponibles": lineas_disponibles,
+        "transitos_disponibles": transitos_disponibles,
         "primer_intento": resumen["primer_intento"],
         "ultimo_intento": resumen["ultimo_intento"],
         "ultimo_usuario": resumen["ultimo_usuario"],
@@ -129,6 +170,9 @@ def construir_afectacion(
         "ultimo_fallo_fecha": resumen["ultimo_fallo_fecha"],
         "lineas": lineas_normalizadas,
         "lineas_con_problema": len(problemas),
+        "lineas_con_transito": lineas_con_transito,
+        "lineas_con_transito_lote": lineas_con_transito_lote,
+        "transitos_pendientes": transitos_pendientes,
         "intentos_detalle": [
             _normalizar_intento(intento) for intento in intentos
         ],
@@ -143,10 +187,10 @@ def detalle_afectacion(
 ) -> dict[str, Any]:
     """Diagnostico de afectacion de una venta (puede degradar por permisos).
 
-    Si el login de lectura no tiene acceso a la bitacora o a los lotes, el
-    lector devuelve lo que si pudo leer y la lista de objetos faltantes. La
-    pantalla muestra el estatus del ERP y avisa que falta el detalle; nunca
-    se inventa un motivo.
+    Si el login de lectura no tiene acceso a la bitacora, a los lotes o a los
+    transitos, el lector devuelve lo que si pudo leer y la lista de objetos
+    faltantes. La pantalla muestra el estatus del ERP y avisa que falta el
+    detalle; nunca se inventa un motivo.
     """
     started = time.perf_counter()
     datos = reader.fetch_afectacion(int(id_venta))
@@ -176,15 +220,18 @@ def detalle_afectacion(
         faltantes=datos.get("faltantes") or (),
         intentos_disponibles=datos.get("intentos_disponibles", True),
         lineas_disponibles=datos.get("lineas_disponibles", True),
+        transitos=datos.get("transitos") or (),
+        transitos_disponibles=datos.get("transitos_disponibles", True),
     )
     logger.info(
         "Afectacion correlation_id=%s id_venta=%d estatus=%s estado=%s "
-        "intentos=%d faltantes=%s duracion_ms=%d",
+        "intentos=%d transitos=%d faltantes=%s duracion_ms=%d",
         correlation_id,
         int(id_venta),
         resultado["estatus"],
         resultado["estado"],
         resultado["intentos"],
+        len(resultado["transitos_pendientes"]),
         ",".join(resultado["faltantes"]) or "-",
         int((time.perf_counter() - started) * 1000),
     )

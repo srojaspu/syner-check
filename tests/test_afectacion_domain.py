@@ -111,7 +111,7 @@ def test_un_fallo_sin_problema_de_lote_usa_el_codigo() -> None:
         "pendiente",
         almacen="A120",
         sucursal=120,
-        lineas=[_linea(existe_en_almacen=True)],
+        lineas=[_linea(existe_en_almacen=True, existencia=5.0)],
         resumen=resumen,
         movimiento_generado=True,
     )
@@ -119,6 +119,167 @@ def test_un_fallo_sin_problema_de_lote_usa_el_codigo() -> None:
     assert causa == "error_afectacion"
     assert "20510" in diagnostico
     assert "excede" in diagnostico
+
+
+def test_lote_existente_pero_sin_stock_con_transito_del_mismo_lote() -> None:
+    lineas, transitos = dominio.asociar_transitos_a_lineas(
+        [
+            _linea(
+                articulo="E100000066",
+                serie_lote="5L02",
+                cantidad=1.0,
+                existe_en_almacen=True,
+                existencia=0.0,
+                sucursales_con_lote="",
+            )
+        ],
+        [
+            {
+                "id_inv": 4216471,
+                "mov_id": "120-1822",
+                "fecha_emision": "2026-10-22",
+                "almacen_origen": "A109",
+                "almacen_destino": "A120",
+                "articulo": "E100000066",
+                "serie_lote": "5L02",
+                "cantidad": 1.0,
+            }
+        ],
+    )
+
+    assert len(transitos) == 1
+    assert transitos[0]["coincide_lote"] is True
+    assert lineas[0]["sin_stock"] is True
+    assert lineas[0]["cantidad_en_transito_lote"] == 1.0
+
+    diagnostico, causa = dominio.construir_diagnostico(
+        "pendiente",
+        almacen="A120",
+        sucursal=120,
+        lineas=lineas,
+        resumen=dominio.resumir_intentos([]),
+        movimiento_generado=True,
+    )
+
+    assert causa == dominio.CAUSA_TRANSITO_PENDIENTE
+    assert "120-1822" in diagnostico
+    assert "5L02" in diagnostico
+    assert "A109" in diagnostico
+    assert "Afecta el transito" in diagnostico
+
+
+def test_transito_de_otro_lote_no_se_confunde_con_desbloqueo_directo() -> None:
+    lineas, transitos = dominio.asociar_transitos_a_lineas(
+        [
+            _linea(
+                articulo="PF03927",
+                serie_lote="I0107",
+                cantidad=2.0,
+                existe_en_almacen=True,
+                existencia=1.0,
+                sucursales_con_lote="",
+            )
+        ],
+        [
+            {
+                "id_inv": 4259645,
+                "mov_id": "922-3749",
+                "fecha_emision": "2026-12-03",
+                "almacen_origen": "LU003",
+                "almacen_destino": "A922",
+                "articulo": "PF03927",
+                "serie_lote": "J0033",
+                "cantidad": 7.0,
+            }
+        ],
+    )
+
+    assert len(transitos) == 1
+    assert transitos[0]["coincide_lote"] is False
+    assert lineas[0]["cantidad_en_transito_lote"] == 0
+    assert lineas[0]["cantidad_en_transito_articulo"] == 7.0
+
+    diagnostico, causa = dominio.construir_diagnostico(
+        "pendiente",
+        almacen="A922",
+        sucursal=922,
+        lineas=lineas,
+        resumen=dominio.resumir_intentos([]),
+        movimiento_generado=True,
+    )
+
+    assert causa == dominio.CAUSA_SIN_STOCK_LOTE
+    assert "922-3749" in diagnostico
+    assert "J0033" in diagnostico
+    assert "otro lote" in diagnostico
+
+
+def test_asociar_transitos_ignora_lineas_con_stock_suficiente() -> None:
+    lineas, transitos = dominio.asociar_transitos_a_lineas(
+        [
+            _linea(
+                articulo="E000001722",
+                serie_lote="6C02",
+                cantidad=1.0,
+                existe_en_almacen=True,
+                existencia=3.0,
+            )
+        ],
+        [
+            {
+                "id_inv": 4259617,
+                "mov_id": "120-1926",
+                "fecha_emision": "2026-12-03",
+                "almacen_origen": "LU003",
+                "almacen_destino": "A120",
+                "articulo": "E000001722",
+                "serie_lote": "6C02",
+                "cantidad": 1.0,
+            }
+        ],
+    )
+
+    assert lineas[0]["sin_stock"] is False
+    assert lineas[0]["transitos_pendientes"] == []
+    assert transitos == []
+
+
+def test_deduplica_transito_compartido_priorizando_coincidencia_de_lote() -> None:
+    _, transitos = dominio.asociar_transitos_a_lineas(
+        [
+            _linea(renglon=1, articulo="ART1", serie_lote="LOTE_B", existe_en_almacen=False),
+            _linea(renglon=2, articulo="ART1", serie_lote="LOTE_A", existe_en_almacen=False),
+        ],
+        [
+            {
+                "id_inv": 999,
+                "mov_id": "120-9999",
+                "fecha_emision": "2026-12-03",
+                "almacen_origen": "LU003",
+                "almacen_destino": "A120",
+                "articulo": "ART1",
+                "serie_lote": "LOTE_A",
+                "cantidad": 2.0,
+            }
+        ],
+    )
+
+    assert len(transitos) == 1
+    assert transitos[0]["coincide_lote"] is True
+
+
+def test_concluida_con_lote_agotado_no_dispara_alarma_de_stock() -> None:
+    diagnostico, causa = dominio.construir_diagnostico(
+        "concluida",
+        almacen="A120",
+        sucursal=120,
+        lineas=[_linea(existe_en_almacen=True, existencia=0.0, cantidad=1.0)],
+        resumen=dominio.resumir_intentos([]),
+        movimiento_generado=True,
+    )
+
+    assert causa == dominio.CAUSA_OK
+    assert "concluida" in diagnostico
 
 
 def test_concluida_sin_intentos_no_alarma() -> None:

@@ -536,7 +536,9 @@ export type AfectacionEstado =
   | "desconocida";
 
 export type AfectacionCausa =
+  | "transito_pendiente"
   | "lote_fuera_almacen"
+  | "sin_stock_lote"
   | "error_afectacion"
   | "sin_intentos"
   | "parcial"
@@ -558,6 +560,18 @@ export interface AfectacionIntento {
   exito: boolean;
 }
 
+export interface AfectacionTransito {
+  id_inv: number;
+  mov_id: string;
+  fecha_emision: string;
+  almacen_origen: string;
+  almacen_destino: string;
+  articulo?: string;
+  serie_lote: string;
+  cantidad: number;
+  coincide_lote: boolean;
+}
+
 export interface AfectacionLinea {
   renglon: number;
   articulo: string;
@@ -567,6 +581,10 @@ export interface AfectacionLinea {
   existe_en_almacen: boolean;
   existencia: number;
   sucursales_con_lote: string;
+  sin_stock?: boolean;
+  transitos_pendientes?: AfectacionTransito[];
+  cantidad_en_transito_lote?: number;
+  cantidad_en_transito_articulo?: number;
 }
 
 /**
@@ -602,6 +620,7 @@ export interface AfectacionVenta {
   intentos_exitosos?: number;
   intentos_disponibles?: boolean;
   lineas_disponibles?: boolean;
+  transitos_disponibles?: boolean;
   primer_intento?: string | null;
   ultimo_intento?: string | null;
   ultimo_usuario?: string;
@@ -617,6 +636,9 @@ export interface AfectacionVenta {
   ultimo_fallo_fecha?: string | null;
   lineas?: AfectacionLinea[];
   lineas_con_problema?: number;
+  lineas_con_transito?: number;
+  lineas_con_transito_lote?: number;
+  transitos_pendientes?: AfectacionTransito[];
   intentos_detalle?: AfectacionIntento[];
 }
 

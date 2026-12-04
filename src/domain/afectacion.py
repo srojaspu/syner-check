@@ -6,7 +6,8 @@ negocio por que una venta esta ``SINAFECTAR`` o ``PENDIENTE`` a partir de:
 - ``dbo.Venta`` (estatus, almacen, fechas);
 - ``dbo.Mov`` (si se genero el movimiento de venta);
 - ``dbo.AfectarBitacora`` + ``dbo.MensajeLista`` (intentos y motivo);
-- ``dbo.SerieLoteMov`` + ``dbo.SerieLote`` (lote fuera del almacen).
+- ``dbo.SerieLoteMov`` + ``dbo.SerieLote`` (lote fuera del almacen o sin stock);
+- ``dbo.Inv`` + ``dbo.InvD`` (transitos pendientes hacia el almacen de la venta).
 
 La UI nunca interpreta las columnas crudas de la bitacora: consume el
 resultado de estas funciones.
@@ -24,7 +25,9 @@ ESTADO_SIN_AFECTAR = "sin_afectar"
 ESTADO_CANCELADA = "cancelada"
 ESTADO_DESCONOCIDA = "desconocida"
 
+CAUSA_TRANSITO_PENDIENTE = "transito_pendiente"
 CAUSA_LOTE_FUERA_ALMACEN = "lote_fuera_almacen"
+CAUSA_SIN_STOCK_LOTE = "sin_stock_lote"
 CAUSA_ERROR_AFECTACION = "error_afectacion"
 CAUSA_SIN_INTENTOS = "sin_intentos"
 CAUSA_PARCIAL = "parcial"
@@ -125,11 +128,217 @@ def resumir_intentos(
     }
 
 
+def linea_sin_stock(linea: Mapping[str, Any]) -> bool:
+    """True si el lote no existe en el almacen o su existencia no alcanza.
+
+    En Intelisis ``dbo.SerieLote`` conserva filas agotadas con
+    ``Existencia = NULL`` (que llega normalizada como ``0.0``), por lo que
+    comprobar solo ``existe_en_almacen`` deja pasar lotes sin stock real.
+    """
+    if not linea.get("existe_en_almacen"):
+        return True
+    return numero(linea.get("existencia")) < numero(linea.get("cantidad"))
+
+
 def lineas_con_problema(
     lineas: Sequence[Mapping[str, Any]],
 ) -> list[Mapping[str, Any]]:
-    """Lineas cuyo lote/serie no existe en el almacen del documento."""
-    return [linea for linea in lineas if not linea.get("existe_en_almacen")]
+    """Lineas cuyo lote/serie no existe o no tiene existencia suficiente."""
+    return [linea for linea in lineas if linea_sin_stock(linea)]
+
+
+def _formatear_cantidad(valor: Any) -> str:
+    cantidad = numero(valor)
+    if cantidad.is_integer():
+        return str(int(cantidad))
+    return f"{cantidad:g}"
+
+
+def _clave_articulo(valor: Any) -> str:
+    return texto(valor).upper()
+
+
+def asociar_transitos_a_lineas(
+    lineas: Sequence[Mapping[str, Any]],
+    transitos: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Cruza tránsitos pendientes (al mismo almacén destino) con líneas sin stock.
+
+    Distingue coincidencia exacta de lote (desbloqueo directo al afectar el
+    tránsito) de coincidencia solo por artículo (otro lote: afectar el
+    tránsito no cubrirá el lote de la venta sin ajustarlo).
+    """
+    por_articulo: dict[str, list[Mapping[str, Any]]] = {}
+    for transito in transitos:
+        clave = _clave_articulo(transito.get("articulo"))
+        if clave:
+            por_articulo.setdefault(clave, []).append(transito)
+
+    enriquecidas: list[dict[str, Any]] = []
+    resumen_por_clave: dict[tuple[int, str, str], dict[str, Any]] = {}
+
+    for linea in lineas:
+        sin_stock = linea_sin_stock(linea)
+        lote_linea = texto(linea.get("serie_lote")).upper()
+        matches: list[dict[str, Any]] = []
+
+        if sin_stock:
+            candidatos = por_articulo.get(_clave_articulo(linea.get("articulo")), ())
+            for item in candidatos:
+                lote_transito = texto(item.get("serie_lote"))
+                coincide_lote = bool(
+                    lote_linea
+                    and lote_transito
+                    and lote_linea == lote_transito.upper()
+                )
+                registro = {
+                    "id_inv": entero(item.get("id_inv")),
+                    "mov_id": texto(item.get("mov_id")),
+                    "fecha_emision": texto(item.get("fecha_emision")),
+                    "almacen_origen": texto(item.get("almacen_origen")),
+                    "almacen_destino": texto(item.get("almacen_destino")),
+                    "articulo": texto(item.get("articulo")),
+                    "serie_lote": lote_transito,
+                    "cantidad": numero(item.get("cantidad")),
+                    "coincide_lote": coincide_lote,
+                }
+                matches.append(registro)
+
+                dedup_key = (
+                    registro["id_inv"],
+                    _clave_articulo(registro["articulo"]),
+                    registro["serie_lote"].upper(),
+                )
+                existente = resumen_por_clave.get(dedup_key)
+                if existente is None:
+                    resumen_por_clave[dedup_key] = dict(registro)
+                elif coincide_lote and not existente["coincide_lote"]:
+                    existente["coincide_lote"] = True
+
+            matches.sort(
+                key=lambda t: (
+                    t["coincide_lote"],
+                    t["fecha_emision"],
+                    t["id_inv"],
+                ),
+                reverse=True,
+            )
+
+        enriquecidas.append(
+            {
+                **dict(linea),
+                "sin_stock": sin_stock,
+                "transitos_pendientes": matches,
+                "cantidad_en_transito_lote": sum(
+                    t["cantidad"] for t in matches if t["coincide_lote"]
+                ),
+                "cantidad_en_transito_articulo": sum(
+                    t["cantidad"] for t in matches
+                ),
+            }
+        )
+
+    resumen_transitos = sorted(
+        resumen_por_clave.values(),
+        key=lambda t: (t["coincide_lote"], t["fecha_emision"], t["id_inv"]),
+        reverse=True,
+    )
+    return enriquecidas, resumen_transitos
+
+
+def _describir_transito(transito: Mapping[str, Any]) -> str:
+    mov_id = texto(transito.get("mov_id")) or f"ID {entero(transito.get('id_inv'))}"
+    origen = texto(transito.get("almacen_origen"))
+    fecha = texto(transito.get("fecha_emision"))
+    detalles = [parte for parte in (f"desde {origen}" if origen else "", fecha) if parte]
+    if detalles:
+        return f"{mov_id} ({', '.join(detalles)})"
+    return mov_id
+
+
+def _diagnosticar_problemas_stock(
+    problemas: Sequence[Mapping[str, Any]],
+    *,
+    almacen: Any,
+    sucursal: Any,
+) -> tuple[str, str]:
+    """Diagnostico cuando hay lineas sin lote o sin existencia suficiente."""
+    almacen_txt = texto(almacen) or "—"
+
+    # Prioridad 1: linea sin stock que tiene transito pendiente del MISMO lote.
+    for linea in problemas:
+        mismo_lote = [
+            t
+            for t in (linea.get("transitos_pendientes") or ())
+            if t.get("coincide_lote")
+        ]
+        if mismo_lote:
+            transito_p = mismo_lote[0]
+            lote = texto(linea.get("serie_lote")) or "(vacio)"
+            articulo = texto(linea.get("articulo")) or "(sin articulo)"
+            cant_transito = _formatear_cantidad(
+                linea.get("cantidad_en_transito_lote")
+                or transito_p.get("cantidad")
+            )
+            base = (
+                f"Falta existencia del lote/serie {lote} del articulo {articulo} "
+                f"en el almacen {almacen_txt} (sucursal {entero(sucursal)}), "
+                f"pero existe el transito pendiente {_describir_transito(transito_p)} "
+                f"con {cant_transito} unid. del mismo lote. "
+                "Afecta el transito en Intelisis para liberar la venta."
+            )
+            if len(problemas) > 1:
+                base += f" Hay {len(problemas)} lineas con falta de existencia."
+            return base, CAUSA_TRANSITO_PENDIENTE
+
+    primero = problemas[0]
+    lote = texto(primero.get("serie_lote")) or "(vacio)"
+    articulo = texto(primero.get("articulo")) or "(sin articulo)"
+    otras = texto(primero.get("sucursales_con_lote"))
+    transitos_otro_lote = [
+        t
+        for t in (primero.get("transitos_pendientes") or ())
+        if not t.get("coincide_lote")
+    ]
+
+    if not primero.get("existe_en_almacen"):
+        base = (
+            f"El lote/serie {lote} del articulo {articulo} no existe en el "
+            f"almacen {almacen_txt} (sucursal {entero(sucursal)})."
+        )
+        causa = CAUSA_LOTE_FUERA_ALMACEN
+        cierre = (
+            " Intelisis rechaza la afectacion hasta que el lote exista en "
+            "ese almacen."
+        )
+    else:
+        existencia_txt = _formatear_cantidad(primero.get("existencia"))
+        cantidad_txt = _formatear_cantidad(primero.get("cantidad"))
+        base = (
+            f"No hay existencia suficiente del lote/serie {lote} del articulo "
+            f"{articulo} en el almacen {almacen_txt} (sucursal {entero(sucursal)}: "
+            f"existencia {existencia_txt}, requiere {cantidad_txt})."
+        )
+        causa = CAUSA_SIN_STOCK_LOTE
+        cierre = (
+            " Intelisis rechaza la afectacion hasta regularizar la existencia "
+            "en ese almacen."
+        )
+
+    if otras:
+        base += f" Ese lote esta registrado en las sucursales {otras}."
+    if transitos_otro_lote:
+        t_otro = transitos_otro_lote[0]
+        lote_otro = texto(t_otro.get("serie_lote")) or "(sin lote)"
+        base += (
+            f" Existe transito pendiente {_describir_transito(t_otro)} de este "
+            f"articulo hacia {almacen_txt}, pero con otro lote ({lote_otro}): "
+            f"afectarlo no cubrira el lote {lote}."
+        )
+    base += cierre
+    if len(problemas) > 1:
+        base += f" Hay {len(problemas)} lineas con este problema."
+    return base, causa
 
 
 # --- Diagnostico -----------------------------------------------------------
@@ -147,30 +356,27 @@ def construir_diagnostico(
 ) -> tuple[str, str]:
     """(explicacion, causa) que la UI muestra como motivo principal.
 
-    El orden importa: un lote ausente explica el rechazo 20090 aunque la
-    bitacora tenga otros codigos; despues manda el ultimo fallo registrado.
+    El orden importa:
+    1. Si la venta ya esta concluida o cancelada, no se alarman faltantes
+       de stock actuales (la propia venta pudo haber agotado el lote).
+    2. Si hay lineas sin stock con un transito pendiente del **mismo lote**
+       hacia el almacen de la venta, la accion directa es afectar el transito.
+    3. Luego lote fuera del almacen / sin existencia suficiente (anotando si
+       existe transito pendiente de otro lote).
+    4. Despues manda el ultimo fallo registrado en la bitacora.
     Si la bitacora no se pudo leer, no se inventa una causa.
     """
+    if estado == ESTADO_CONCLUIDA:
+        return ("La venta esta afectada y concluida en Intelisis.", CAUSA_OK)
+
+    if estado == ESTADO_CANCELADA:
+        return ("La venta esta cancelada en Intelisis.", CAUSA_OK)
+
     problemas = lineas_con_problema(lineas)
     if problemas:
-        primero = problemas[0]
-        lote = texto(primero.get("serie_lote")) or "(vacio)"
-        articulo = texto(primero.get("articulo")) or "(sin articulo)"
-        almacen_txt = texto(almacen) or "—"
-        base = (
-            f"El lote/serie {lote} del articulo {articulo} no existe en el "
-            f"almacen {almacen_txt} (sucursal {entero(sucursal)})."
+        return _diagnosticar_problemas_stock(
+            problemas, almacen=almacen, sucursal=sucursal
         )
-        otras = texto(primero.get("sucursales_con_lote"))
-        if otras:
-            base += f" Ese lote esta registrado en las sucursales {otras}."
-        base += (
-            " Intelisis rechaza la afectacion hasta que el lote exista en "
-            "ese almacen."
-        )
-        if len(problemas) > 1:
-            base += f" Hay {len(problemas)} lineas con este problema."
-        return base, CAUSA_LOTE_FUERA_ALMACEN
 
     ultimo_ok = resumen.get("ultimo_fallo_ok")
     if ultimo_ok is not None:
@@ -215,12 +421,6 @@ def construir_diagnostico(
             "existe pero no se concluyo en el ERP.",
             CAUSA_PARCIAL,
         )
-
-    if estado == ESTADO_CONCLUIDA:
-        return ("La venta esta afectada y concluida en Intelisis.", CAUSA_OK)
-
-    if estado == ESTADO_CANCELADA:
-        return ("La venta esta cancelada en Intelisis.", CAUSA_OK)
 
     return (
         "No se pudo determinar la causa con los datos disponibles.",

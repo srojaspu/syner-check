@@ -4,6 +4,7 @@ import { InformationCircleIcon, Loading02Icon } from "@hugeicons/core-free-icons
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { TooltipHint } from "./TooltipHint";
 import {
   Table,
   TableBody,
@@ -14,6 +15,8 @@ import {
 } from "@/components/ui/table";
 import type {
   AfectacionEstado,
+  AfectacionLinea,
+  AfectacionTransito,
   AfectacionVenta,
 } from "../api/types";
 
@@ -57,13 +60,150 @@ const ESTADO: Record<
 };
 
 const CAUSA_LABEL: Record<string, string> = {
+  transito_pendiente: "Tránsito pendiente",
   lote_fuera_almacen: "Lote fuera del almacén",
+  sin_stock_lote: "Sin existencia en almacén",
   error_afectacion: "Error de afectación",
   sin_intentos: "Nunca se intentó afectar",
   parcial: "Afectación parcial",
   ok: "Sin problemas",
   desconocida: "Sin clasificar",
 };
+
+const AMBER_BADGE_CLASS =
+  "border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400";
+
+function formatearCantidad(valor: number): string {
+  return Number.isInteger(valor) ? String(valor) : String(Number(valor.toFixed(4)));
+}
+
+function esLineaSinStock(linea: AfectacionLinea): boolean {
+  if (typeof linea.sin_stock === "boolean") return linea.sin_stock;
+  return !linea.existe_en_almacen || linea.existencia < linea.cantidad;
+}
+
+function TransitosTooltip({ transitos }: { transitos: AfectacionTransito[] }) {
+  const titulo =
+    transitos.length === 1
+      ? "Tránsito pendiente"
+      : `${transitos.length} tránsitos pendientes`;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="font-medium text-foreground">{titulo}</p>
+      <ul className="flex flex-col gap-1.5">
+        {transitos.map((t) => (
+          <li
+            key={`${t.id_inv}-${t.serie_lote}`}
+            className="flex flex-col gap-0.5"
+          >
+            <span className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[11px] font-medium tabular-nums text-foreground">
+                {t.mov_id || `#${t.id_inv}`}
+              </span>
+              <Badge
+                variant="outline"
+                className={
+                  t.coincide_lote ? AMBER_BADGE_CLASS : "text-muted-foreground"
+                }
+              >
+                {t.coincide_lote ? "Mismo lote" : "Otro lote"}
+              </Badge>
+            </span>
+            <span className="text-muted-foreground">
+              {[
+                t.almacen_origen ? `Desde ${t.almacen_origen}` : "",
+                t.fecha_emision,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            <span className="text-muted-foreground">
+              Lote {t.serie_lote || "—"} · +
+              {formatearCantidad(t.cantidad)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function EstadoAlmacenBadge({ linea }: { linea: AfectacionLinea }) {
+  if (!linea.existe_en_almacen) {
+    return <Badge variant="destructive">No</Badge>;
+  }
+  if (esLineaSinStock(linea)) {
+    return (
+      <Badge variant="destructive">
+        {linea.existencia > 0 ? "Insuf." : "Sin stock"}
+      </Badge>
+    );
+  }
+  return <Badge variant="secondary">Sí</Badge>;
+}
+
+function TransitoCelda({
+  linea,
+  transitosDisponibles,
+}: {
+  linea: AfectacionLinea;
+  transitosDisponibles?: boolean;
+}) {
+  const sinStock = esLineaSinStock(linea);
+  const transitos = linea.transitos_pendientes ?? [];
+
+  if (transitosDisponibles === false && sinStock) {
+    return (
+      <span className="text-xs text-muted-foreground">Sin permiso</span>
+    );
+  }
+  if (!transitos.length) {
+    return <span className="text-xs text-muted-foreground">—</span>;
+  }
+
+  const cantMismoLote =
+    linea.cantidad_en_transito_lote ??
+    transitos
+      .filter((t) => t.coincide_lote)
+      .reduce((acc, t) => acc + t.cantidad, 0);
+  const cantArticulo =
+    linea.cantidad_en_transito_articulo ??
+    transitos.reduce((acc, t) => acc + t.cantidad, 0);
+  const primero = transitos[0];
+
+  if (cantMismoLote > 0) {
+    return (
+      <TooltipHint
+        render={<div className="flex cursor-help flex-col gap-0.5 text-left" />}
+        content={<TransitosTooltip transitos={transitos} />}
+      >
+        <Badge variant="outline" className={`w-fit ${AMBER_BADGE_CLASS}`}>
+          Mismo lote · +{formatearCantidad(cantMismoLote)}
+        </Badge>
+        <span className="text-[11px] text-muted-foreground tabular-nums">
+          {primero.mov_id}
+          {transitos.length > 1 ? ` (+${transitos.length - 1})` : ""}
+        </span>
+      </TooltipHint>
+    );
+  }
+
+  return (
+    <TooltipHint
+      render={<div className="flex cursor-help flex-col gap-0.5 text-left" />}
+      content={<TransitosTooltip transitos={transitos} />}
+    >
+      <Badge variant="outline" className="w-fit text-muted-foreground">
+        Otro lote · +{formatearCantidad(cantArticulo)}
+      </Badge>
+      <span className="text-[11px] text-muted-foreground tabular-nums">
+        {primero.mov_id}
+        {transitos.length > 1 ? ` (+${transitos.length - 1})` : ""}
+      </span>
+    </TooltipHint>
+  );
+}
 
 function fecha(valor?: string | null): string {
   if (!valor) return "—";
@@ -168,6 +308,8 @@ export function AfectacionIntelisis({
 
   const estado = ESTADO[data.estado ?? "desconocida"] ?? ESTADO.desconocida;
   const lineas = data.lineas ?? [];
+  const transitos = data.transitos_pendientes ?? [];
+  const tieneTransitoMismoLote = transitos.some((t) => t.coincide_lote);
   const problemas = data.lineas_con_problema ?? 0;
   const visibles = verTodos ? intentos : intentos.slice(0, 5);
   const mostrarFallo =
@@ -178,11 +320,20 @@ export function AfectacionIntelisis({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={estado.variant} className={estado.className} title={estado.desc}>
-          {estado.label}
-        </Badge>
+        <TooltipHint content={estado.desc}>
+          <Badge variant={estado.variant} className={estado.className}>
+            {estado.label}
+          </Badge>
+        </TooltipHint>
         {data.causa && CAUSA_LABEL[data.causa] ? (
-          <Badge variant="outline">{CAUSA_LABEL[data.causa]}</Badge>
+          <Badge
+            variant="outline"
+            className={
+              data.causa === "transito_pendiente" ? AMBER_BADGE_CLASS : undefined
+            }
+          >
+            {CAUSA_LABEL[data.causa]}
+          </Badge>
         ) : null}
         {data.movimiento_generado === true ? (
           <Badge variant="secondary">Movimiento VTAS generado</Badge>
@@ -273,36 +424,52 @@ export function AfectacionIntelisis({
                   <TableHead>Cant.</TableHead>
                   <TableHead>En almacén</TableHead>
                   <TableHead>Existencia</TableHead>
+                  <TableHead>Tránsito</TableHead>
                   <TableHead>Está en</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {lineas.map((linea) => (
-                  <TableRow key={`${linea.renglon}-${linea.articulo}`}>
+                  <TableRow key={`${linea.renglon}-${linea.articulo}-${linea.serie_lote}`}>
                     <TableCell>{linea.articulo || "—"}</TableCell>
                     <TableCell>{linea.serie_lote || "—"}</TableCell>
                     <TableCell className="tabular-nums">
                       {linea.cantidad}
                     </TableCell>
                     <TableCell>
-                      <Badge
-                        variant={
-                          linea.existe_en_almacen ? "secondary" : "destructive"
-                        }
-                      >
-                        {linea.existe_en_almacen ? "Sí" : "No"}
-                      </Badge>
+                      <EstadoAlmacenBadge linea={linea} />
                     </TableCell>
                     <TableCell className="tabular-nums">
                       {linea.existencia}
                     </TableCell>
+                    <TableCell>
+                      <TransitoCelda
+                        linea={linea}
+                        transitosDisponibles={data.transitos_disponibles}
+                      />
+                    </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      <span
-                        className="block max-w-40 truncate"
-                        title={linea.sucursales_con_lote || undefined}
-                      >
-                        {linea.sucursales_con_lote || "—"}
-                      </span>
+                      {linea.sucursales_con_lote ? (
+                        <TooltipHint
+                          render={
+                            <span className="block max-w-40 cursor-help truncate text-left" />
+                          }
+                          content={
+                            <div className="flex flex-col gap-1">
+                              <p className="font-medium text-foreground">
+                                Lote disponible en otras sucursales
+                              </p>
+                              <p className="text-muted-foreground">
+                                {linea.sucursales_con_lote}
+                              </p>
+                            </div>
+                          }
+                        >
+                          {linea.sucursales_con_lote}
+                        </TooltipHint>
+                      ) : (
+                        "—"
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -311,13 +478,75 @@ export function AfectacionIntelisis({
             {problemas > 0 ? (
               <p className="text-xs text-muted-foreground">
                 {problemas === 1
-                  ? "1 línea tiene un lote que no existe en este almacén."
-                  : `${problemas} líneas tienen un lote que no existe en este almacén.`}
+                  ? "1 línea no tiene existencia suficiente en este almacén."
+                  : `${problemas} líneas no tienen existencia suficiente en este almacén.`}
+              </p>
+            ) : null}
+            {data.transitos_disponibles === false ? (
+              <p className="text-xs text-muted-foreground">
+                No se pudieron validar tránsitos pendientes (falta permiso sobre
+                Inv/InvD).
               </p>
             ) : null}
           </>
         )}
       </Section>
+
+      {transitos.length > 0 ? (
+        <Section
+          title={`Tránsitos pendientes hacia ${data.almacen || "este almacén"} (${transitos.length})`}
+        >
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Tránsito</TableHead>
+                <TableHead>Fecha</TableHead>
+                <TableHead>Origen</TableHead>
+                <TableHead>Artículo</TableHead>
+                <TableHead>Lote</TableHead>
+                <TableHead>Cant.</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {transitos.map((t) => (
+                <TableRow
+                  key={`${t.id_inv}-${t.articulo ?? ""}-${t.serie_lote}-${t.coincide_lote ? "1" : "0"}`}
+                >
+                  <TableCell className="font-medium tabular-nums">
+                    {t.mov_id || `#${t.id_inv}`}
+                  </TableCell>
+                  <TableCell className="tabular-nums">
+                    {t.fecha_emision || "—"}
+                  </TableCell>
+                  <TableCell>{t.almacen_origen || "—"}</TableCell>
+                  <TableCell>{t.articulo || "—"}</TableCell>
+                  <TableCell>
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span>{t.serie_lote || "—"}</span>
+                      <Badge
+                        variant="outline"
+                        className={
+                          t.coincide_lote
+                            ? AMBER_BADGE_CLASS
+                            : "text-muted-foreground"
+                        }
+                      >
+                        {t.coincide_lote ? "Mismo lote" : "Otro lote"}
+                      </Badge>
+                    </span>
+                  </TableCell>
+                  <TableCell className="tabular-nums">{t.cantidad}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <p className="text-xs text-muted-foreground">
+            {tieneTransitoMismoLote
+              ? "Los tránsitos marcados como «Mismo lote» traen el lote exacto de la venta; al afectarlos en Intelisis el stock ingresará al almacén y la venta podrá concluirse."
+              : "Estos tránsitos traen el mismo artículo pero un lote distinto: afectarlos no cubrirá el lote registrado en la venta sin ajustarlo."}
+          </p>
+        </Section>
+      ) : null}
 
       <Section title={`Intentos de afectación (${data.intentos ?? 0})`}>
         {data.intentos_disponibles === false ? (
@@ -364,12 +593,31 @@ export function AfectacionIntelisis({
                       {intento.ok ?? "—"}
                     </TableCell>
                     <TableCell>
-                      <span
-                        className="block max-w-52 truncate"
-                        title={intento.motivo || intento.referencia}
-                      >
-                        {intento.motivo || intento.referencia || "—"}
-                      </span>
+                      {intento.motivo || intento.referencia ? (
+                        <TooltipHint
+                          render={
+                            <span className="block max-w-52 cursor-help truncate text-left" />
+                          }
+                          content={
+                            <div className="flex flex-col gap-1">
+                              {intento.motivo ? (
+                                <p className="font-medium text-foreground">
+                                  {intento.motivo}
+                                </p>
+                              ) : null}
+                              {intento.referencia ? (
+                                <p className="font-mono text-[11px] text-muted-foreground break-words">
+                                  {intento.referencia}
+                                </p>
+                              ) : null}
+                            </div>
+                          }
+                        >
+                          {intento.motivo || intento.referencia}
+                        </TooltipHint>
+                      ) : (
+                        "—"
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

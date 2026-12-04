@@ -2,9 +2,24 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { AfectacionIntelisis } from "./AfectacionIntelisis";
-import type { AfectacionVenta } from "../api/types";
+import type {
+  AfectacionTransito,
+  AfectacionVenta,
+} from "../api/types";
 
 afterEach(cleanup);
+
+const TRANSITO_MISMO_LOTE: AfectacionTransito = {
+  id_inv: 4216471,
+  mov_id: "120-1822",
+  fecha_emision: "2026-10-22",
+  almacen_origen: "A109",
+  almacen_destino: "A120",
+  articulo: "E100000066",
+  serie_lote: "5L02",
+  cantidad: 1,
+  coincide_lote: true,
+};
 
 function data(overrides: Partial<AfectacionVenta> = {}): AfectacionVenta {
   return {
@@ -75,8 +90,7 @@ function data(overrides: Partial<AfectacionVenta> = {}): AfectacionVenta {
   };
 }
 
-describe("AfectacionIntelisis", () => {
-  it("muestra el motivo, los intentos y el usuario responsable", () => {
+describe("AfectacionIntelisis", () => {  it("muestra el motivo, los intentos y el usuario responsable", () => {
     render(<AfectacionIntelisis data={data()} />);
 
     expect(screen.getAllByText("Pendiente").length).toBeGreaterThan(0);
@@ -131,5 +145,108 @@ describe("AfectacionIntelisis", () => {
       screen.getByText(/No se pudo leer la afectación en Intelisis/),
     ).toBeTruthy();
     expect(screen.getByText(/SELECT sobre Venta/)).toBeTruthy();
+  });
+
+  it("muestra tránsitos pendientes del mismo lote y el detalle para afectarlo", () => {
+    render(
+      <AfectacionIntelisis
+        data={data({
+          causa: "transito_pendiente",
+          diagnostico:
+            "Falta existencia del lote/serie 5L02 del articulo E100000066 en el almacen A120 (sucursal 120), pero existe el transito pendiente 120-1822 (desde A109, 2026-10-22) con 1 unid. del mismo lote. Afecta el transito en Intelisis para liberar la venta.",
+          transitos_disponibles: true,
+          transitos_pendientes: [TRANSITO_MISMO_LOTE],
+          lineas_con_transito: 1,
+          lineas_con_transito_lote: 1,
+          lineas: [
+            {
+              renglon: 1,
+              articulo: "E100000066",
+              sub_cuenta: "",
+              serie_lote: "5L02",
+              cantidad: 1,
+              existe_en_almacen: true,
+              existencia: 0,
+              sucursales_con_lote: "",
+              sin_stock: true,
+              transitos_pendientes: [TRANSITO_MISMO_LOTE],
+              cantidad_en_transito_lote: 1,
+              cantidad_en_transito_articulo: 1,
+            },
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getByText("Tránsito pendiente")).toBeTruthy();
+    expect(screen.getByText("Sin stock")).toBeTruthy();
+    expect(screen.getByText("Mismo lote · +1")).toBeTruthy();
+    expect(
+      screen.getByText("Tránsitos pendientes hacia A120 (1)"),
+    ).toBeTruthy();
+    expect(screen.getAllByText("120-1822").length).toBeGreaterThan(0);
+    expect(screen.getByText("A109")).toBeTruthy();
+    expect(screen.getByText("Mismo lote")).toBeTruthy();
+  });
+
+  it("diferencia un tránsito de otro lote y avisa si falta permiso sobre Inv/InvD", () => {
+    const transitoOtro = {
+      id_inv: 4259645,
+      mov_id: "922-3749",
+      fecha_emision: "2026-12-03",
+      almacen_origen: "LU003",
+      almacen_destino: "A922",
+      articulo: "PF03927",
+      serie_lote: "J0033",
+      cantidad: 7,
+      coincide_lote: false,
+    };
+
+    const { rerender } = render(
+      <AfectacionIntelisis
+        data={data({
+          causa: "sin_stock_lote",
+          almacen: "A922",
+          transitos_disponibles: true,
+          transitos_pendientes: [transitoOtro],
+          lineas: [
+            {
+              renglon: 1,
+              articulo: "PF03927",
+              sub_cuenta: "",
+              serie_lote: "I0107",
+              cantidad: 2,
+              existe_en_almacen: true,
+              existencia: 1,
+              sucursales_con_lote: "",
+              sin_stock: true,
+              transitos_pendientes: [transitoOtro],
+              cantidad_en_transito_lote: 0,
+              cantidad_en_transito_articulo: 7,
+            },
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getByText("Sin existencia en almacén")).toBeTruthy();
+    expect(screen.getByText("Insuf.")).toBeTruthy();
+    expect(screen.getByText("Otro lote · +7")).toBeTruthy();
+    expect(screen.getByText("Otro lote")).toBeTruthy();
+
+    rerender(
+      <AfectacionIntelisis
+        data={data({
+          faltantes: ["Inv"],
+          transitos_disponibles: false,
+          transitos_pendientes: [],
+        })}
+      />,
+    );
+
+    expect(screen.getByText("Sin permiso")).toBeTruthy();
+    expect(
+      screen.getByText(/falta permiso sobre Inv\/InvD/i),
+    ).toBeTruthy();
   });
 });

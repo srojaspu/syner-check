@@ -778,8 +778,8 @@ ORDER BY A.FechaRegistro DESC, A.ID DESC
 """
 
 # El lote se valida contra el almacen DEL DOCUMENTO (V.Sucursal/V.Almacen).
-# `SucursalesConLote` responde "donde si existe", que es la accion concreta
-# que el usuario necesita para corregirlo.
+# `SucursalesConLote` responde "donde si existe con stock positivo", que es la
+# accion concreta que el usuario necesita para corregirlo.
 INTELISIS_AFECTACION_LINEAS_QUERY = """
 SELECT
     L.RenglonID,
@@ -792,16 +792,19 @@ SELECT
     SucursalesConLote = STUFF((
         SELECT DISTINCT ', ' + CAST(SL2.Sucursal AS varchar(10))
         FROM dbo.SerieLote SL2 WITH (NOLOCK)
-        WHERE SL2.Articulo = L.Articulo
+        WHERE SL2.Empresa = V.Empresa
+          AND SL2.Articulo = L.Articulo
           AND SL2.SerieLote = L.SerieLote
           AND ISNULL(SL2.SerieLote, '') <> ''
+          AND ISNULL(SL2.Existencia, 0) > 0
         ORDER BY ', ' + CAST(SL2.Sucursal AS varchar(10))
         FOR XML PATH('')), 1, 2, '')
 FROM dbo.SerieLoteMov L WITH (NOLOCK)
 JOIN dbo.Venta V WITH (NOLOCK)
     ON V.ID = L.ID AND V.Empresa = 'PU'
 LEFT JOIN dbo.SerieLote SL WITH (NOLOCK)
-    ON SL.Sucursal = V.Sucursal
+    ON SL.Empresa = V.Empresa
+   AND SL.Sucursal = V.Sucursal
    AND SL.Almacen = V.Almacen
    AND SL.Articulo = L.Articulo
    AND SL.SerieLote = L.SerieLote
@@ -809,6 +812,44 @@ LEFT JOIN dbo.SerieLote SL WITH (NOLOCK)
 WHERE L.Modulo = 'VTAS'
   AND L.ID = ?
 ORDER BY L.RenglonID
+"""
+
+# Transitos pendientes hacia el almacen de la venta (excluye sucursales 0 y 1:
+# Oficina Principal y Almacen de Lurin). Se filtra por `AlmacenDestino` para no
+# mezclar envios de Economato (AxxxE) con el almacen de venta, y se cruza
+# `SerieLoteMov` (Modulo='INV') para distinguir si el transito trae el mismo
+# lote o un lote distinto (usando `SLM.Cantidad` para evitar duplicar en
+# renglones con multiples lotes).
+INTELISIS_AFECTACION_TRANSITOS_QUERY = """
+SELECT
+    I.ID AS InvID,
+    I.MovID,
+    I.FechaEmision,
+    I.Sucursal,
+    AlmacenOrigen = LTRIM(RTRIM(I.Almacen)),
+    AlmacenDestino = LTRIM(RTRIM(I.AlmacenDestino)),
+    D.Articulo,
+    D.SubCuenta,
+    SerieLote = LTRIM(RTRIM(ISNULL(SLM.SerieLote, ''))),
+    Cantidad = COALESCE(SLM.Cantidad, D.CantidadPendiente, D.Cantidad, 0)
+FROM dbo.Inv I WITH (NOLOCK)
+JOIN dbo.InvD D WITH (NOLOCK)
+    ON D.ID = I.ID
+LEFT JOIN dbo.SerieLoteMov SLM WITH (NOLOCK)
+    ON SLM.Empresa = I.Empresa
+   AND SLM.Modulo = 'INV'
+   AND SLM.ID = I.ID
+   AND SLM.RenglonID = D.RenglonID
+   AND SLM.Articulo = D.Articulo
+   AND SLM.SubCuenta = ISNULL(D.SubCuenta, '')
+WHERE I.Empresa = 'PU'
+  AND I.Mov = 'Transito'
+  AND I.Estatus = 'PENDIENTE'
+  AND I.Sucursal NOT IN (0, 1)
+  AND I.Sucursal = ?
+  AND I.AlmacenDestino = ?
+  AND D.Articulo IN ({placeholders})
+ORDER BY I.FechaEmision DESC, I.ID DESC
 """
 
 # Resuelve el codigo de `AfectarBitacora.Usuario` a un nombre legible. Es
@@ -877,6 +918,69 @@ def _normalizar_afectacion_linea(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _normalizar_afectacion_transito(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id_inv": _to_int(row.get("InvID")),
+        "mov_id": _to_str(row.get("MovID")),
+        "fecha_emision": _to_iso_date(row.get("FechaEmision")),
+        "sucursal": _to_int(row.get("Sucursal")),
+        "almacen_origen": _to_str(row.get("AlmacenOrigen")),
+        "almacen_destino": _to_str(row.get("AlmacenDestino")),
+        "articulo": _to_str(row.get("Articulo")),
+        "sub_cuenta": _to_str(row.get("SubCuenta")),
+        "serie_lote": _to_str(row.get("SerieLote")),
+        "cantidad": _to_float(row.get("Cantidad")),
+    }
+
+
+def _consultar_transitos_pendientes(
+    *,
+    estatus: str,
+    sucursal: int,
+    almacen: str,
+    lineas: list[dict[str, Any]],
+    faltantes: list[str],
+) -> tuple[list[dict[str, Any]], bool]:
+    """Lee tránsitos pendientes hacia el almacén de la venta para líneas sin stock.
+
+    Solo consulta ``dbo.Inv``/``dbo.InvD`` cuando la venta está ``PENDIENTE`` o
+    ``SINAFECTAR``, corresponde a una tienda (sucursal fuera de 0 y 1) y tiene
+    al menos una línea sin existencia suficiente. Si faltan permisos sobre
+    ``Inv``/``InvD``, degrada devolviendo ``([], False)`` y anota el objeto en
+    ``faltantes``.
+    """
+    if estatus.upper() not in ("PENDIENTE", "SINAFECTAR"):
+        return [], True
+    if sucursal in (0, 1) or not almacen:
+        return [], True
+
+    articulos = sorted(
+        {
+            linea["articulo"]
+            for linea in lineas
+            if linea["articulo"]
+            and (
+                not linea["existe_en_almacen"]
+                or linea["existencia"] < linea["cantidad"]
+            )
+        }
+    )
+    if not articulos:
+        return [], True
+
+    placeholders = ",".join("?" for _ in articulos)
+    filas, falta = _consulta_opcional(
+        INTELISIS_AFECTACION_TRANSITOS_QUERY.format(placeholders=placeholders),
+        sucursal,
+        almacen,
+        *articulos,
+    )
+    if falta is not None:
+        faltantes.append(falta)
+        return [], False
+    return [_normalizar_afectacion_transito(fila) for fila in filas or []], True
+
+
 def _resolver_usuarios(
     intentos: list[dict[str, Any]], faltantes: list[str]
 ) -> None:
@@ -936,6 +1040,8 @@ def fetch_intelisis_afectacion(id_venta: int) -> dict[str, Any]:
             "intentos_disponibles": True,
             "lineas": [],
             "lineas_disponibles": True,
+            "transitos": [],
+            "transitos_disponibles": True,
             "faltantes": [],
         }
 
@@ -974,6 +1080,8 @@ def fetch_intelisis_afectacion(id_venta: int) -> dict[str, Any]:
     ]
     _resolver_usuarios(intentos, faltantes)
 
+    lineas = [_normalizar_afectacion_linea(fila) for fila in lineas_rows or []]
+
     fecha_registro = _to_iso_datetime(crudo.get("FechaRegistro"))
     fecha_conclusion = _to_iso_datetime(crudo.get("FechaConclusion"))
     venta = {
@@ -989,16 +1097,24 @@ def fetch_intelisis_afectacion(id_venta: int) -> dict[str, Any]:
         "SucursalNombre": _to_str(crudo.get("SucursalNombre")),
     }
 
+    transitos, transitos_disponibles = _consultar_transitos_pendientes(
+        estatus=venta["Estatus"],
+        sucursal=venta["Sucursal"],
+        almacen=venta["Almacen"],
+        lineas=lineas,
+        faltantes=faltantes,
+    )
+
     return {
         "disponible": True,
         "venta": venta,
         "movimiento_generado": movimiento_generado,
         "intentos": intentos,
         "intentos_disponibles": intentos_disponibles,
-        "lineas": [
-            _normalizar_afectacion_linea(fila) for fila in lineas_rows or []
-        ],
+        "lineas": lineas,
         "lineas_disponibles": lineas_disponibles,
+        "transitos": transitos,
+        "transitos_disponibles": transitos_disponibles,
         "faltantes": list(dict.fromkeys(faltantes)),
     }
 

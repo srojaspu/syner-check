@@ -8,6 +8,8 @@
 --   - dbo.Mov              (si se genero el movimiento VTAS)
 --   - dbo.SerieLoteMov     (lote/serie de cada linea)
 --   - dbo.SerieLote        (existencia del lote en el almacen)
+--   - dbo.Inv              (transitos pendientes hacia el almacen de la venta)
+--   - dbo.InvD             (articulos y cantidades de esos transitos)
 --   - dbo.Usuario          (nombre del cajero; solo 2 columnas)
 --
 -- dbo.Venta y dbo.Sucursal ya estan otorgadas al login de lectura.
@@ -26,6 +28,8 @@ GRANT SELECT ON dbo.MensajeLista TO [syner_fe];
 GRANT SELECT ON dbo.Mov TO [syner_fe];
 GRANT SELECT ON dbo.SerieLoteMov TO [syner_fe];
 GRANT SELECT ON dbo.SerieLote TO [syner_fe];
+GRANT SELECT ON dbo.Inv TO [syner_fe];
+GRANT SELECT ON dbo.InvD TO [syner_fe];
 
 -- dbo.Usuario guarda hashes de contrasena: se otorgan solo las columnas
 -- necesarias para mostrar el nombre del cajero (el codigo ya viene en
@@ -39,6 +43,8 @@ GO
 --   SELECT TOP 1 ID FROM dbo.Mov WITH (NOLOCK);
 --   SELECT TOP 1 ID, Articulo, SerieLote FROM dbo.SerieLoteMov WITH (NOLOCK);
 --   SELECT TOP 1 Sucursal, Articulo, SerieLote FROM dbo.SerieLote WITH (NOLOCK);
+--   SELECT TOP 1 ID, Mov, MovID, Estatus, Sucursal, AlmacenDestino FROM dbo.Inv WITH (NOLOCK);
+--   SELECT TOP 1 ID, Articulo, Cantidad FROM dbo.InvD WITH (NOLOCK);
 --   SELECT TOP 1 Usuario, Nombre FROM dbo.Usuario WITH (NOLOCK);
 
 -- Reversa (si hay que retirar el acceso):
@@ -47,4 +53,6 @@ GO
 --   REVOKE SELECT ON dbo.Mov TO [syner_fe];
 --   REVOKE SELECT ON dbo.SerieLoteMov TO [syner_fe];
 --   REVOKE SELECT ON dbo.SerieLote TO [syner_fe];
+--   REVOKE SELECT ON dbo.Inv TO [syner_fe];
+--   REVOKE SELECT ON dbo.InvD TO [syner_fe];
 --   REVOKE SELECT ON dbo.Usuario (Usuario, Nombre) TO [syner_fe];

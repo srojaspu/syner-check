@@ -124,12 +124,78 @@ def test_sin_lote_problematico_usa_el_codigo_de_error() -> None:
             "sucursal": 120,
         },
         [_intento(ok=20510)],
-        [_linea(existe_en_almacen=True)],
+        [_linea(existe_en_almacen=True, existencia=5.0)],
         movimiento_generado=True,
     )
 
     assert out["causa"] == "error_afectacion"
     assert out["ultimo_fallo_ok"] == 20510
+
+
+def test_construye_diagnostico_con_transito_pendiente_del_mismo_lote() -> None:
+    out = construir_afectacion(
+        {
+            "id_venta": 7521642,
+            "estatus": "PENDIENTE",
+            "mov": "SE-Boleta",
+            "mov_id": "120-00033907",
+            "sucursal": 120,
+            "almacen": "A120",
+        },
+        [],
+        [
+            _linea(
+                articulo="E100000066",
+                serie_lote="5L02",
+                cantidad=1.0,
+                existe_en_almacen=True,
+                existencia=0.0,
+                sucursales_con_lote="",
+            )
+        ],
+        movimiento_generado=True,
+        transitos=[
+            {
+                "id_inv": 4216471,
+                "mov_id": "120-1822",
+                "fecha_emision": "2026-10-22",
+                "sucursal": 120,
+                "almacen_origen": "A109",
+                "almacen_destino": "A120",
+                "articulo": "E100000066",
+                "serie_lote": "5L02",
+                "cantidad": 1.0,
+            }
+        ],
+    )
+
+    assert out["causa"] == "transito_pendiente"
+    assert out["lineas_con_problema"] == 1
+    assert out["lineas_con_transito"] == 1
+    assert out["lineas_con_transito_lote"] == 1
+    assert out["transitos_disponibles"] is True
+    assert len(out["transitos_pendientes"]) == 1
+    assert out["transitos_pendientes"][0]["mov_id"] == "120-1822"
+    assert out["lineas"][0]["transitos_pendientes"][0]["coincide_lote"] is True
+    assert "120-1822" in out["diagnostico"]
+
+
+def test_faltante_de_inv_degrada_transitos_sin_romper_diagnostico() -> None:
+    reader = _Reader(
+        _data(
+            faltantes=["Inv"],
+            transitos=[],
+            transitos_disponibles=False,
+        )
+    )
+
+    out = detalle_afectacion(reader, id_venta=7548475)
+
+    assert out["datos_completos"] is False
+    assert out["faltantes"] == ["Inv"]
+    assert out["transitos_disponibles"] is False
+    assert out["transitos_pendientes"] == []
+    assert out["causa"] == "lote_fuera_almacen"
 
 
 def test_venta_concluida_queda_en_ok() -> None:
