@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Un push nuevo cancela el run anterior de la misma rama/PR.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (lock, lint, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - name: Verificar que el lock este sincronizado
+        run: uv lock --check
+      - name: Instalar dependencias del lock
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check .
+      - name: Tests
+        run: uv run pytest -q
+
+  frontend:
+    name: Frontend (build + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # vitest 5 y jsdom 30 exigen node >= 22.12 (vite 6 tambien soporta 24).
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm test
+
+  smoke:
+    name: Smoke test (/health)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Arrancar la app y comprobar /health
+        env:
+          # Valores solo para CI: el arranque exige SESSION_SECRET >= 32 chars.
+          APP_ENV: development
+          AUTH_MODE: google
+          SESSION_SECRET: ci-only-session-secret-32-chars-min-123456
+        run: |
+          set -euo pipefail
+          uv run python -c 'import importlib.metadata as m; print("fastapi", m.version("fastapi"), "| opentelemetry-api", m.version("opentelemetry-api"))'
+          uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 5 http://127.0.0.1:8000/health 2>/dev/null; then
+              echo
+              echo "smoke OK"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "la app no respondio /health" >&2
+          exit 1
+
+  docker:
+    name: Imagen Docker (build + smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Construir la imagen
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          load: true
+          tags: syner-check:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=min
+      - name: Arrancar el contenedor y comprobar /health y /
+        env:
+          SESSION_SECRET: ci-only-session-secret-32-chars-min-123456
+        run: |
+          set -euo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then docker logs syner-ci || true; fi; docker rm -f syner-ci || true' EXIT
+          docker run -d --name syner-ci -p 8000:8000 \
+            -e SESSION_SECRET="$SESSION_SECRET" \
+            -e APP_ENV=development \
+            -e AUTH_MODE=google \
+            syner-check:ci
+          HEALTHY=0
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 5 http://127.0.0.1:8000/health 2>/dev/null; then
+              echo
+              HEALTHY=1
+              break
+            fi
+            sleep 1
+          done
+          test "$HEALTHY" = "1" || { echo "el contenedor no respondio /health" >&2; exit 1; }
+          INDEX=$(curl -fsS http://127.0.0.1:8000/)
+          ASSET=$(echo "$INDEX" | grep -o '/static/frontend/assets/index-[^"]*\.js' | head -1 || true)
+          test -n "$ASSET" || { echo "index.html no referencia el bundle" >&2; exit 1; }
+          curl -fsS "http://127.0.0.1:8000${ASSET}" -o /dev/null \
+            || { echo "el bundle referenciado no existe: $ASSET" >&2; exit 1; }
+          echo "docker smoke OK ($ASSET)"
