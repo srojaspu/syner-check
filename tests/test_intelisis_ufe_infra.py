@@ -208,17 +208,17 @@ def test_el_adaptador_traduce_errores(monkeypatch) -> None:
     def _boom(_start: str, _end: str):
         raise RuntimeError("no se pudo leer")
 
-    monkeypatch.setattr(intelisis_db, "fetch_intelisis_ufe_rows", _boom)
+    # Se parchea el colaborador directo del adaptador. La prueba no debe
+    # depender de que Intelisis este configurado en el entorno donde corre.
+    monkeypatch.setattr(intelisis_db, "fetch_ufe_rows", _boom)
 
     with pytest.raises(UpstreamError):
-        intelisis_db.fetch_ufe_rows("2026-10-21", "2026-10-21")
+        IntelisisUfeReaderAdapter().fetch_rows("2026-10-21", "2026-10-21")
 
 
 def test_el_adaptador_no_pierde_la_fila(monkeypatch) -> None:
     fila = {"IDVenta": 1, "Mov": "E-Boleta"}
-    monkeypatch.setattr(
-        intelisis_db, "fetch_intelisis_ufe_rows", lambda _s, _e: [fila]
-    )
+    monkeypatch.setattr(intelisis_db, "fetch_ufe_rows", lambda _s, _e: [fila])
 
     adapter = IntelisisUfeReaderAdapter()
 
