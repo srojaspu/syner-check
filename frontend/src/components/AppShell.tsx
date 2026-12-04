@@ -8,6 +8,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { TooltipHint } from "./TooltipHint";
 import {
   Card,
   CardContent,
@@ -22,23 +23,24 @@ import { useTheme } from "../theme/ThemeContext";
 
 export function ThemeToggle() {
   const { resolved, toggle } = useTheme();
+  const etiqueta =
+    resolved === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro";
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      onClick={toggle}
-      aria-label={
-        resolved === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro"
-      }
-      title={resolved === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro"}
-    >
-      {resolved === "dark" ? (
-        <HugeiconsIcon icon={SunIcon} size={18} strokeWidth={2} />
-      ) : (
-        <HugeiconsIcon icon={MoonIcon} size={18} strokeWidth={2} />
-      )}
-    </Button>
+    <TooltipHint content={etiqueta}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={toggle}
+        aria-label={etiqueta}
+      >
+        {resolved === "dark" ? (
+          <HugeiconsIcon icon={SunIcon} size={18} strokeWidth={2} />
+        ) : (
+          <HugeiconsIcon icon={MoonIcon} size={18} strokeWidth={2} />
+        )}
+      </Button>
+    </TooltipHint>
   );
 }
 
@@ -54,10 +56,12 @@ export function Account({ user }: { user: SessionUser }) {
       <span className="hidden max-w-48 truncate text-sm text-muted-foreground sm:inline">
         {user.email}
       </span>
-      <Button type="button" variant="ghost" size="sm" onClick={logout} title="Salir">
-        <HugeiconsIcon icon={Logout01Icon} size={15} strokeWidth={2} aria-hidden />
-        <span className="hidden sm:inline">Salir</span>
-      </Button>
+      <TooltipHint content="Cerrar sesión">
+        <Button type="button" variant="ghost" size="sm" onClick={logout}>
+          <HugeiconsIcon icon={Logout01Icon} size={15} strokeWidth={2} aria-hidden />
+          <span className="hidden sm:inline">Salir</span>
+        </Button>
+      </TooltipHint>
     </div>
   );
 }

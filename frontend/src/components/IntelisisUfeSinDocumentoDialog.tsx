@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TooltipHint } from "./TooltipHint";
 import {
   Table,
   TableBody,
@@ -37,22 +38,20 @@ function ventas(cantidad: number): string {
 function SituacionBadge({ fila }: { fila: IntelisisUfeSinDocumentoRow }) {
   if (fila.situacion === "documento_invalido") {
     return (
-      <Badge
-        variant="outline"
-        className="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400"
-        title="El generador lo intentó y el número de documento no era válido."
-      >
-        Documento inválido · {fila.documento_invalido ?? "—"}
-      </Badge>
+      <TooltipHint content="El generador lo intentó y el número de documento no era válido.">
+        <Badge
+          variant="outline"
+          className="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+        >
+          Documento inválido · {fila.documento_invalido ?? "—"}
+        </Badge>
+      </TooltipHint>
     );
   }
   return (
-    <Badge
-      variant="outline"
-      title="Nunca llegó a la bitácora del generador."
-    >
-      Sin documento
-    </Badge>
+    <TooltipHint content="Nunca llegó a la bitácora del generador.">
+      <Badge variant="outline">Sin documento</Badge>
+    </TooltipHint>
   );
 }
 
@@ -67,28 +66,32 @@ function Fila({
         {formatDate(fila.fecha_emision)}
       </TableCell>
       <TableCell className="whitespace-normal">
-        <span title={`${fila.sucursal} · ${fila.sucursal_nombre}`}>
-          <span className="font-medium">{fila.sucursal}</span>{" "}
-          <span className="text-muted-foreground">
-            {fila.sucursal_nombre || "Sin nombre"}
+        <TooltipHint content={`${fila.sucursal} · ${fila.sucursal_nombre || "Sin nombre"}`}>
+          <span>
+            <span className="font-medium">{fila.sucursal}</span>{" "}
+            <span className="text-muted-foreground">
+              {fila.sucursal_nombre || "Sin nombre"}
+            </span>
           </span>
-        </span>
+        </TooltipHint>
       </TableCell>
       <TableCell className="text-muted-foreground">
         <span className="flex flex-col">
           <span>{fila.mov}</span>
           {/* El folio del ERP no es el número del comprobante: se rotula para
               que no se lea como un CPE emitido. Sin folio no se inventa uno. */}
-          <small
-            className="tabular-nums"
-            title={
+          <TooltipHint
+            render={
+              <small className="cursor-help tabular-nums" />
+            }
+            content={
               fila.mov_id
                 ? "Folio del movimiento en Intelisis; no es el número del comprobante electrónico."
                 : "El movimiento no llegó a tener folio en Intelisis."
             }
           >
             {fila.mov_id ? `Folio ${fila.mov_id}` : "Sin folio"}
-          </small>
+          </TooltipHint>
         </span>
       </TableCell>
       <TableCell className="tabular-nums">{fila.id_venta}</TableCell>

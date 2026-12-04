@@ -1,5 +1,6 @@
 import type { PosSerie } from "../../api/types";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
+import { TooltipHint } from "@/components/TooltipHint";
 
 const horaFmt = new Intl.DateTimeFormat("es-PE", {
   timeZone: "America/Lima",
@@ -69,10 +70,12 @@ export function PosTimeline({
           const suma = item.info + item.warn + item.error + item.unknown;
           const fallos = item.warn + item.error;
           return (
-            <div
+            <TooltipHint
               key={item.bucket}
-              className="flex h-full min-w-0 flex-1 flex-col justify-end overflow-hidden rounded-sm"
-              title={`${etiqueta(item.bucket, granularity)} · ${suma} eventos · ${fallos} fallos`}
+              render={
+                <div className="flex h-full min-w-0 flex-1 cursor-help flex-col justify-end overflow-hidden rounded-sm" />
+              }
+              content={`${etiqueta(item.bucket, granularity)} · ${suma} eventos · ${fallos} fallos`}
             >
               {item.unknown > 0 ? (
                 <div
@@ -98,7 +101,7 @@ export function PosTimeline({
                   style={{ height: alto(item.info) }}
                 />
               ) : null}
-            </div>
+            </TooltipHint>
           );
         })}
       </div>

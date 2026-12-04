@@ -79,13 +79,13 @@ describe("IntelisisUfeColumns · badge ERP", () => {
     expect(screen.queryByText("CONCLUIDO")).toBeNull();
   });
 
-  it("explica el estatus en el title", () => {
+  it("explica el estatus con el tooltip de la app", () => {
     renderCelda("estatus", fila({ estatus_erp: "PENDIENTE" }));
 
     const badge = screen.getByText("Pendiente");
-    expect(badge.getAttribute("title")).toBe(
-      "Registrada, sin conclusión en el ERP.",
-    );
+    expect(
+      badge.closest('[data-slot="tooltip-trigger"]'),
+    ).not.toBeNull();
   });
 
   it("conserva un estatus desconocido sin inventar una etiqueta", () => {
@@ -105,8 +105,8 @@ describe("IntelisisUfeColumns · total", () => {
     expect(container.textContent).toContain("149.24");
     expect(container.textContent).not.toContain("149.25");
     expect(
-      screen.getByTitle("Importe declarado a SUNAT por el generador."),
-    ).toBeTruthy();
+      container.querySelector('[data-slot="tooltip-trigger"]'),
+    ).not.toBeNull();
   });
 
   it("sin importe declarado muestra la suma de importe + IGV", () => {
@@ -117,8 +117,8 @@ describe("IntelisisUfeColumns · total", () => {
 
     expect(container.textContent).toContain("149.25");
     expect(
-      screen.getByTitle("Suma de importe + IGV del ERP."),
-    ).toBeTruthy();
+      container.querySelector('[data-slot="tooltip-trigger"]'),
+    ).not.toBeNull();
   });
 });
 
@@ -141,9 +141,9 @@ describe("IntelisisUfeColumns · selección para reenvío", () => {
     });
     // Base UI expone el estado como aria-disabled, no con el atributo nativo.
     expect(checkbox.getAttribute("aria-disabled")).toBe("true");
-    expect(checkbox.getAttribute("title")).toBe(
-      "Solo se pueden reenviar comprobantes concluidos",
-    );
+    expect(
+      checkbox.closest('[data-slot="tooltip-trigger"]'),
+    ).not.toBeNull();
   });
 
   it("solo el concluido se puede marcar", () => {

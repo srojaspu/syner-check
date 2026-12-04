@@ -1,6 +1,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
+import { TooltipHint } from "./TooltipHint";
 import { formatDate, formatMoney } from "../api/format";
 import {
   ESTADOS_REENVIO,
@@ -73,14 +74,14 @@ function ErpBadge({ fila }: { fila: IntelisisUfeRow }) {
   const estatus = fila.estatus_erp as UfeEstatusErp;
   const estilo = ERP_BADGE[estatus];
   const etiqueta = ERP_ESTADO_LABEL[estatus] ?? fila.estatus_erp ?? "—";
+  const descripcion =
+    ERP_ESTADO_DESC[estatus] ?? `Estatus ERP: ${fila.estatus_erp}`;
   return (
-    <Badge
-      variant={estilo?.variant ?? "outline"}
-      className={estilo?.className}
-      title={ERP_ESTADO_DESC[estatus] ?? `Estatus ERP: ${fila.estatus_erp}`}
-    >
-      {etiqueta}
-    </Badge>
+    <TooltipHint content={descripcion}>
+      <Badge variant={estilo?.variant ?? "outline"} className={estilo?.className}>
+        {etiqueta}
+      </Badge>
+    </TooltipHint>
   );
 }
 
@@ -136,18 +137,15 @@ export function intelisisUfeColumns(
                 {doc.comprobante || doc.documento}
               </span>
               {doc.documento_estimado ? (
-                <Badge variant="outline" title="Numero estimado: no hay registro en la bitácora">
-                  estimado
-                </Badge>
+                <TooltipHint content="Numero estimado: no hay registro en la bitácora">
+                  <Badge variant="outline">estimado</Badge>
+                </TooltipHint>
               ) : null}
               {/* Unica incidencia que no se deduce de Generador ni de SUNAT. */}
               {doc.incidencias?.includes("CRUCE AMBIGUO") ? (
-                <Badge
-                  variant="destructive"
-                  title="Otra venta del periodo tiene el mismo documento"
-                >
-                  cruce ambiguo
-                </Badge>
+                <TooltipHint content="Otra venta del periodo tiene el mismo documento">
+                  <Badge variant="destructive">cruce ambiguo</Badge>
+                </TooltipHint>
               ) : null}
             </span>
             <small className="text-muted-foreground">
@@ -187,15 +185,17 @@ export function intelisisUfeColumns(
       cell: ({ row }) => {
         const doc = row.original;
         return (
-          <span
-            className="block w-full truncate [contain:inline-size]"
-            title={`${doc.sucursal} · ${doc.sucursal_nombre}`}
+          <TooltipHint
+            render={
+              <span className="block w-full cursor-help truncate [contain:inline-size]" />
+            }
+            content={`${doc.sucursal} · ${doc.sucursal_nombre || "Sin nombre"}`}
           >
             <span className="font-medium">{doc.sucursal}</span>{" "}
             <span className="text-muted-foreground">
               {doc.sucursal_nombre || "Sin nombre"}
             </span>
-          </span>
+          </TooltipHint>
         );
       },
     },
@@ -217,16 +217,18 @@ export function intelisisUfeColumns(
         const suma = row.original.total;
         const importe = row.original.importe_sunat ?? suma;
         return (
-          <span
-            className="amount text-right font-medium tabular-nums"
-            title={
+          <TooltipHint
+            render={
+              <span className="amount cursor-help text-right font-medium tabular-nums" />
+            }
+            content={
               importe !== suma
                 ? "Importe declarado a SUNAT por el generador."
                 : "Suma de importe + IGV del ERP."
             }
           >
             {formatMoney(importe, "PEN")}
-          </span>
+          </TooltipHint>
         );
       },
     },
@@ -256,16 +258,19 @@ export function intelisisUfeColumns(
         return (
           <span className="flex flex-col items-start gap-0.5">
             <span className="flex flex-wrap items-center gap-1.5">
-              <Badge variant={generadorVariant(doc.generador)} title={title}>
-                {doc.generador}
-              </Badge>
-              {estadoCola ? (
-                <Badge
-                  variant={reenvioVariant(estadoCola)}
-                  title={`En la cola de reenvíos del ERP: ${REENVIO_LABEL[estadoCola] ?? estadoCola}`}
-                >
-                  {REENVIO_LABEL[estadoCola] ?? estadoCola}
+              <TooltipHint content={title}>
+                <Badge variant={generadorVariant(doc.generador)}>
+                  {doc.generador}
                 </Badge>
+              </TooltipHint>
+              {estadoCola ? (
+                <TooltipHint
+                  content={`En la cola de reenvíos del ERP: ${REENVIO_LABEL[estadoCola] ?? estadoCola}`}
+                >
+                  <Badge variant={reenvioVariant(estadoCola)}>
+                    {REENVIO_LABEL[estadoCola] ?? estadoCola}
+                  </Badge>
+                </TooltipHint>
               ) : null}
             </span>
             {detalle ? (
@@ -283,12 +288,12 @@ export function intelisisUfeColumns(
       cell: ({ row }) => {
         const doc = row.original;
         return (
-          <span
-            className="tabular-nums"
-            title={`Intentos del generador UFE; último: ${doc.ultimo_intento || "—"}`}
+          <TooltipHint
+            render={<span className="cursor-help tabular-nums" />}
+            content={`Intentos del generador UFE; último: ${doc.ultimo_intento || "—"}`}
           >
             {doc.intentos}
-          </span>
+          </TooltipHint>
         );
       },
     },
@@ -300,16 +305,17 @@ export function intelisisUfeColumns(
       cell: ({ row }) => {
         const doc = row.original;
         return (
-          <Badge
-            variant={sunatVariant(doc.estado_sunat)}
-            title={
+          <TooltipHint
+            content={
               doc.sunat?.consultado
                 ? `Consultado el ${doc.sunat.consultado}`
                 : "Todavía no se consultó SUNAT"
             }
           >
-            {ESTADO_SUNAT_LABEL[doc.estado_sunat] ?? doc.estado_sunat}
-          </Badge>
+            <Badge variant={sunatVariant(doc.estado_sunat)}>
+              {ESTADO_SUNAT_LABEL[doc.estado_sunat] ?? doc.estado_sunat}
+            </Badge>
+          </TooltipHint>
         );
       },
     },
@@ -349,26 +355,28 @@ export function intelisisUfeColumns(
       cell: ({ row }) => {
         const doc = row.original;
         const habilitado = puedeReenviar(doc);
+        const checkbox = (
+          <Checkbox
+            checked={habilitado && selection.seleccionados.has(doc.id_venta)}
+            disabled={!habilitado}
+            aria-label={`Seleccionar ${doc.comprobante || doc.documento}`}
+            onCheckedChange={(checked) =>
+              selection.onToggle(doc.id_venta, checked === true)
+            }
+          />
+        );
         return (
           <span
             className="flex items-center"
             onClick={(event) => event.stopPropagation()}
           >
-            <Checkbox
-              checked={
-                habilitado && selection.seleccionados.has(doc.id_venta)
-              }
-              disabled={!habilitado}
-              aria-label={`Seleccionar ${doc.comprobante || doc.documento}`}
-              title={
-                habilitado
-                  ? undefined
-                  : "Solo se pueden reenviar comprobantes concluidos"
-              }
-              onCheckedChange={(checked) =>
-                selection.onToggle(doc.id_venta, checked === true)
-              }
-            />
+            {habilitado ? (
+              checkbox
+            ) : (
+              <TooltipHint content="Solo se pueden reenviar comprobantes concluidos">
+                {checkbox}
+              </TooltipHint>
+            )}
           </span>
         );
       },

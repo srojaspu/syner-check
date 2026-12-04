@@ -10,6 +10,7 @@ import { puedeReenviar } from "./IntelisisUfeColumns";
 import { AfectacionIntelisis } from "./AfectacionIntelisis";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { TooltipHint } from "./TooltipHint";
 import {
   Sheet,
   SheetContent,
@@ -99,12 +100,16 @@ function Intentos({ intentos }: { intentos: IntelisisUfeIntento[] }) {
               {intento.etapa || "—"}
             </TableCell>
             <TableCell>
-              <span
-                className="block max-w-56 truncate"
-                title={intento.detalle || intento.error_mensaje || ""}
-              >
-                {intento.detalle || intento.error_mensaje || "—"}
-              </span>
+              {intento.detalle || intento.error_mensaje ? (
+                <TooltipHint
+                  render={<span className="block max-w-56 cursor-help truncate text-left" />}
+                  content={intento.detalle || intento.error_mensaje}
+                >
+                  {intento.detalle || intento.error_mensaje}
+                </TooltipHint>
+              ) : (
+                "—"
+              )}
             </TableCell>
           </TableRow>
         ))}
@@ -187,57 +192,59 @@ export function IntelisisUfeDetalle({
 
             <div className="flex flex-wrap gap-2 px-6">
               {puedeValidarSunat ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={validando !== null}
-                  onClick={() => onValidar(venta.id_venta)}
-                  title="Consulta este comprobante en SUNAT"
-                >
-                  {validando === venta.id_venta ? (
-                    <HugeiconsIcon
-                      icon={Loading02Icon}
-                      size={15}
-                      strokeWidth={2}
-                      className="animate-spin"
-                      aria-hidden
-                    />
-                  ) : (
-                    <HugeiconsIcon icon={Search01Icon} size={15} strokeWidth={2} aria-hidden />
-                  )}{" "}
-                  {validando === venta.id_venta
-                    ? "Consultando…"
-                    : "Validar en SUNAT"}
-                </Button>
+                <TooltipHint content="Consulta este comprobante en SUNAT">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={validando !== null}
+                    onClick={() => onValidar(venta.id_venta)}
+                  >
+                    {validando === venta.id_venta ? (
+                      <HugeiconsIcon
+                        icon={Loading02Icon}
+                        size={15}
+                        strokeWidth={2}
+                        className="animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <HugeiconsIcon icon={Search01Icon} size={15} strokeWidth={2} aria-hidden />
+                    )}{" "}
+                    {validando === venta.id_venta
+                      ? "Consultando…"
+                      : "Validar en SUNAT"}
+                  </Button>
+                </TooltipHint>
               ) : null}
               {reenvioHabilitado && onReenviar && puedeReenviar(venta) ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={reenviando}
-                  onClick={() => onReenviar(venta)}
-                  title="Encola este comprobante en la cola de reenvíos del ERP"
-                >
-                  {reenviando ? (
-                    <HugeiconsIcon
-                      icon={Loading02Icon}
-                      size={15}
-                      strokeWidth={2}
-                      className="animate-spin"
-                      aria-hidden
-                    />
-                  ) : (
-                    <HugeiconsIcon
-                      icon={RefreshIcon}
-                      size={15}
-                      strokeWidth={2}
-                      aria-hidden
-                    />
-                  )}{" "}
-                  {reenviando ? "Encolando…" : "Reenviar al generador"}
-                </Button>
+                <TooltipHint content="Encola este comprobante en la cola de reenvíos del ERP">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={reenviando}
+                    onClick={() => onReenviar(venta)}
+                  >
+                    {reenviando ? (
+                      <HugeiconsIcon
+                        icon={Loading02Icon}
+                        size={15}
+                        strokeWidth={2}
+                        className="animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <HugeiconsIcon
+                        icon={RefreshIcon}
+                        size={15}
+                        strokeWidth={2}
+                        aria-hidden
+                      />
+                    )}{" "}
+                    {reenviando ? "Encolando…" : "Reenviar al generador"}
+                  </Button>
+                </TooltipHint>
               ) : null}
               <Button
                 type="button"

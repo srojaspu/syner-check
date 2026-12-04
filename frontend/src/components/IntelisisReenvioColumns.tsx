@@ -1,6 +1,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { TooltipHint } from "./TooltipHint";
 import type {
   ColumnFilterConfig,
   ResponsivePriority,
@@ -215,9 +216,14 @@ export function intelisisReenvioColumns({
         const fila = row.original;
         const texto = fila.Revision || fila.Detalle || fila.Motivo || "—";
         return (
-          <span className="block max-w-56 truncate text-muted-foreground" title={texto}>
+          <TooltipHint
+            render={
+              <span className="block max-w-56 cursor-help truncate text-muted-foreground" />
+            }
+            content={texto}
+          >
             {texto}
-          </span>
+          </TooltipHint>
         );
       },
     },

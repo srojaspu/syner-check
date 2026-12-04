@@ -19,6 +19,7 @@ import { NumberPanel, RangePanel } from "@/components/SearchPanels";
 import { ResultsCard } from "@/components/ResultsCard";
 import { SunatConfirmDialog } from "@/components/SunatConfirmDialog";
 import { Tabs } from "@/components/Tabs";
+import { TooltipHint } from "@/components/TooltipHint";
 import {
   voucherColumns,
   voucherSelectionKey,
@@ -464,12 +465,8 @@ export default function ComprobantesPage({
         }
         actions={
           <>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={operationsDisabled}
-              onClick={() => setSunatDialogOpen(true)}
-              title={
+            <TooltipHint
+              content={
                 hasSelection
                   ? `Valida en SUNAT los ${targetRows.length} documentos seleccionados`
                   : isFiltered
@@ -477,27 +474,27 @@ export default function ComprobantesPage({
                     : "Valida los documentos mostrados contra SUNAT en lotes"
               }
             >
-              {sunat.busy ? (
-                <HugeiconsIcon
-                  icon={Loading02Icon}
-                  size={16}
-                  strokeWidth={2}
-                  className="animate-spin"
-                  aria-hidden
-                />
-              ) : null}{" "}
-              Validar en SUNAT
-              {hasSelection || isFiltered ? ` (${targetRows.length})` : ""}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={operationsDisabled}
-              onClick={() => {
-                setMovSynerPosTarget(null);
-                setMovSynerPosDialogOpen(true);
-              }}
-              title={
+              <Button
+                type="button"
+                variant="outline"
+                disabled={operationsDisabled}
+                onClick={() => setSunatDialogOpen(true)}
+              >
+                {sunat.busy ? (
+                  <HugeiconsIcon
+                    icon={Loading02Icon}
+                    size={16}
+                    strokeWidth={2}
+                    className="animate-spin"
+                    aria-hidden
+                  />
+                ) : null}{" "}
+                Validar en SUNAT
+                {hasSelection || isFiltered ? ` (${targetRows.length})` : ""}
+              </Button>
+            </TooltipHint>
+            <TooltipHint
+              content={
                 hasSelection
                   ? `Envía a MovSynerPos los ${targetRows.length} documentos seleccionados`
                   : isFiltered
@@ -505,24 +502,30 @@ export default function ComprobantesPage({
                     : "Envía los documentos mostrados a MovSynerPos"
               }
             >
-              {movsynerpos.busy ? (
-                <HugeiconsIcon
-                  icon={Loading02Icon}
-                  size={16}
-                  strokeWidth={2}
-                  className="animate-spin"
-                  aria-hidden
-                />
-              ) : null}{" "}
-              Enviar a MovSynerPos
-              {targetRows.length ? ` (${targetRows.length})` : ""}
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={!targetRows.length}
-              onClick={() => void exportExcel(targetRows)}
-              title={
+              <Button
+                type="button"
+                variant="outline"
+                disabled={operationsDisabled}
+                onClick={() => {
+                  setMovSynerPosTarget(null);
+                  setMovSynerPosDialogOpen(true);
+                }}
+              >
+                {movsynerpos.busy ? (
+                  <HugeiconsIcon
+                    icon={Loading02Icon}
+                    size={16}
+                    strokeWidth={2}
+                    className="animate-spin"
+                    aria-hidden
+                  />
+                ) : null}{" "}
+                Enviar a MovSynerPos
+                {targetRows.length ? ` (${targetRows.length})` : ""}
+              </Button>
+            </TooltipHint>
+            <TooltipHint
+              content={
                 hasSelection
                   ? `Exporta los ${targetRows.length} documentos seleccionados`
                   : isFiltered
@@ -530,9 +533,16 @@ export default function ComprobantesPage({
                     : "Exporta los documentos mostrados"
               }
             >
-              <HugeiconsIcon icon={FileDownIcon} size={16} strokeWidth={2} aria-hidden /> Exportar Excel
-              {hasSelection || isFiltered ? ` (${targetRows.length})` : ""}
-            </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={!targetRows.length}
+                onClick={() => void exportExcel(targetRows)}
+              >
+                <HugeiconsIcon icon={FileDownIcon} size={16} strokeWidth={2} aria-hidden /> Exportar Excel
+                {hasSelection || isFiltered ? ` (${targetRows.length})` : ""}
+              </Button>
+            </TooltipHint>
             {vouchers.loading ? (
               <span className="flex items-center gap-2 text-sm text-muted-foreground">
                 <HugeiconsIcon

@@ -12,6 +12,7 @@ import {
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { TooltipHint } from "./TooltipHint";
 import {
   Sheet,
   SheetContent,
@@ -313,13 +314,14 @@ export function DetailDrawer({
                   </Badge>
                 ) : null}
                 {intelisisBadge ? (
-                  <Badge
-                    variant={intelisisBadge.variant}
-                    className={intelisisBadge.className}
-                    title={`Estatus en Intelisis: ${estatusIntelisis}`}
-                  >
-                    Intelisis: {intelisisBadge.label}
-                  </Badge>
+                  <TooltipHint content={`Estatus en Intelisis: ${estatusIntelisis}`}>
+                    <Badge
+                      variant={intelisisBadge.variant}
+                      className={intelisisBadge.className}
+                    >
+                      Intelisis: {intelisisBadge.label}
+                    </Badge>
+                  </TooltipHint>
                 ) : null}
                 {sunat ? (
                   <Badge variant={sunat.variant}>{sunat.label}</Badge>
@@ -355,80 +357,83 @@ export function DetailDrawer({
                 <HugeiconsIcon icon={PrinterIcon} size={15} strokeWidth={2} aria-hidden /> Imprimir
               </Button>
               {showValidateSunat && onValidateSunat ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={actionsBusy}
-                  onClick={() => onValidateSunat(document)}
-                  title="Consulta este comprobante en SUNAT"
-                >
-                  {validatingSunat ? (
-                    <HugeiconsIcon
-                      icon={Loading02Icon}
-                      size={15}
-                      strokeWidth={2}
-                      className="animate-spin"
-                      aria-hidden
-                    />
-                  ) : (
-                    <HugeiconsIcon icon={Search01Icon} size={15} strokeWidth={2} aria-hidden />
-                  )}{" "}
-                  {validatingSunat ? "Validando…" : "Validar en SUNAT"}
-                </Button>
+                <TooltipHint content="Consulta este comprobante en SUNAT">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={actionsBusy}
+                    onClick={() => onValidateSunat(document)}
+                  >
+                    {validatingSunat ? (
+                      <HugeiconsIcon
+                        icon={Loading02Icon}
+                        size={15}
+                        strokeWidth={2}
+                        className="animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <HugeiconsIcon icon={Search01Icon} size={15} strokeWidth={2} aria-hidden />
+                    )}{" "}
+                    {validatingSunat ? "Validando…" : "Validar en SUNAT"}
+                  </Button>
+                </TooltipHint>
               ) : null}
               {showSendMovSynerPos && onSendMovSynerPos ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={actionsBusy}
-                  onClick={() => onSendMovSynerPos(document)}
-                  title="Envía este comprobante a MovSynerPos"
-                >
-                  {sendingMovSynerPos ? (
-                    <HugeiconsIcon
-                      icon={Loading02Icon}
-                      size={15}
-                      strokeWidth={2}
-                      className="animate-spin"
-                      aria-hidden
-                    />
-                  ) : (
-                    <HugeiconsIcon icon={Database01Icon} size={15} strokeWidth={2} aria-hidden />
-                  )}{" "}
-                  {sendingMovSynerPos ? "Enviando…" : "Reenviar a MovSynerPos"}
-                </Button>
+                <TooltipHint content="Envía este comprobante a MovSynerPos">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={actionsBusy}
+                    onClick={() => onSendMovSynerPos(document)}
+                  >
+                    {sendingMovSynerPos ? (
+                      <HugeiconsIcon
+                        icon={Loading02Icon}
+                        size={15}
+                        strokeWidth={2}
+                        className="animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <HugeiconsIcon icon={Database01Icon} size={15} strokeWidth={2} aria-hidden />
+                    )}{" "}
+                    {sendingMovSynerPos ? "Enviando…" : "Reenviar a MovSynerPos"}
+                  </Button>
+                </TooltipHint>
               ) : null}
               {showDeleteMovSynerPos && onDeleteMovSynerPos ? (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  disabled={actionsBusy}
-                  onClick={() => onDeleteMovSynerPos(document)}
-                  title="Elimina este comprobante de MovSynerPos (acción auditada)"
-                >
-                  {deletingMovSynerPos ? (
-                    <HugeiconsIcon
-                      icon={Loading02Icon}
-                      size={15}
-                      strokeWidth={2}
-                      className="animate-spin"
-                      aria-hidden
-                    />
-                  ) : (
-                    <HugeiconsIcon
-                      icon={Delete02Icon}
-                      size={15}
-                      strokeWidth={2}
-                      aria-hidden
-                    />
-                  )}{" "}
-                  {deletingMovSynerPos
-                    ? "Eliminando…"
-                    : "Eliminar de MovSynerPos"}
-                </Button>
+                <TooltipHint content="Elimina este comprobante de MovSynerPos (acción auditada)">
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={actionsBusy}
+                    onClick={() => onDeleteMovSynerPos(document)}
+                  >
+                    {deletingMovSynerPos ? (
+                      <HugeiconsIcon
+                        icon={Loading02Icon}
+                        size={15}
+                        strokeWidth={2}
+                        className="animate-spin"
+                        aria-hidden
+                      />
+                    ) : (
+                      <HugeiconsIcon
+                        icon={Delete02Icon}
+                        size={15}
+                        strokeWidth={2}
+                        aria-hidden
+                      />
+                    )}{" "}
+                    {deletingMovSynerPos
+                      ? "Eliminando…"
+                      : "Eliminar de MovSynerPos"}
+                  </Button>
+                </TooltipHint>
               ) : null}
             </div>
             <dl className="grid grid-cols-2 gap-3 px-6">

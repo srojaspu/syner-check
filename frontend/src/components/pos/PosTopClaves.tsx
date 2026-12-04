@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { TooltipHint } from "@/components/TooltipHint";
 import type { PosClave, PosVersion } from "../../api/types";
 import { EVENT_DICTIONARY, shortEventLabel } from "./posCatalog";
 
@@ -65,21 +66,25 @@ export function PosTopClaves({
           return (
             <li key={item.clave}>
               {onSelectClave ? (
-                <button
-                  type="button"
-                  onClick={() => onSelectClave(item.clave)}
-                  aria-pressed={isSelected}
-                  title={fullDesc}
-                  className={`flex w-full flex-col gap-1 rounded-lg p-1.5 text-left transition-colors hover:bg-muted/60 ${
-                    isSelected ? "bg-muted ring-1 ring-primary/40" : ""
-                  }`}
+                <TooltipHint content={fullDesc}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectClave(item.clave)}
+                    aria-pressed={isSelected}
+                    className={`flex w-full flex-col gap-1 rounded-lg p-1.5 text-left transition-colors hover:bg-muted/60 ${
+                      isSelected ? "bg-muted ring-1 ring-primary/40" : ""
+                    }`}
+                  >
+                    {rowContent}
+                  </button>
+                </TooltipHint>
+              ) : (
+                <TooltipHint
+                  render={<div className="flex cursor-help flex-col gap-1" />}
+                  content={fullDesc}
                 >
                   {rowContent}
-                </button>
-              ) : (
-                <div className="flex flex-col gap-1" title={fullDesc}>
-                  {rowContent}
-                </div>
+                </TooltipHint>
               )}
             </li>
           );

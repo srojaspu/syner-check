@@ -126,10 +126,9 @@ describe("IntelisisUfeSinDocumentoDialog", () => {
     view({ rows: [fila({ mov_id: "160-35875", documento: null })] });
 
     const row = filaDe(900);
-    expect(within(row).getByText("Folio 160-35875")).toBeTruthy();
-    expect(
-      within(row).getByTitle(/Folio del movimiento en Intelisis/),
-    ).toBeTruthy();
+    const folio = within(row).getByText("Folio 160-35875");
+    expect(folio).toBeTruthy();
+    expect(folio.closest('[data-slot="tooltip-trigger"]')).not.toBeNull();
   });
 
   it("no inventa folio ni comprobante cuando no hay folio", () => {

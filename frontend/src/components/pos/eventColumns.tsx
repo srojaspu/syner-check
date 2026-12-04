@@ -1,11 +1,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { InformationCircleIcon } from "@hugeicons/core-free-icons";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { TooltipHint } from "@/components/TooltipHint";
 import { fmtFecha } from "./format";
 import type { EnrichedPosLog } from "./posAnalytics";
 import { shortEventLabel } from "./posCatalog";
@@ -65,27 +61,9 @@ export function eventColumns(): ColumnDef<EnrichedPosLog, unknown>[] {
       cell: ({ row }) => {
         const desc = row.original.descripcion;
         return (
-          <Tooltip>
-            <TooltipTrigger
-              render={<div className="group flex flex-col gap-0.5 text-left" />}
-            >
-              <span className="flex items-start gap-1 text-xs leading-snug text-foreground">
-                <span className="line-clamp-2">{desc.mensajeLegible}</span>
-                <HugeiconsIcon
-                  icon={InformationCircleIcon}
-                  size={13}
-                  strokeWidth={1.8}
-                  className="mt-0.5 shrink-0 text-muted-foreground/60 transition-colors group-hover:text-foreground"
-                  aria-hidden
-                />
-              </span>
-              {desc.subtexto ? (
-                <span className="line-clamp-1 text-[11px] text-muted-foreground">
-                  {desc.subtexto}
-                </span>
-              ) : null}
-            </TooltipTrigger>
-            <TooltipContent side="top" align="start">
+          <TooltipHint
+            render={<div className="group flex flex-col gap-0.5 text-left" />}
+            content={
               <div className="flex flex-col gap-1.5">
                 <p className="font-medium text-foreground">
                   {desc.mensajeLegible}
@@ -125,8 +103,24 @@ export function eventColumns(): ColumnDef<EnrichedPosLog, unknown>[] {
                   </p>
                 </div>
               </div>
-            </TooltipContent>
-          </Tooltip>
+            }
+          >
+            <span className="flex items-start gap-1 text-xs leading-snug text-foreground">
+              <span className="line-clamp-2">{desc.mensajeLegible}</span>
+              <HugeiconsIcon
+                icon={InformationCircleIcon}
+                size={13}
+                strokeWidth={1.8}
+                className="mt-0.5 shrink-0 text-muted-foreground/60 transition-colors group-hover:text-foreground"
+                aria-hidden
+              />
+            </span>
+            {desc.subtexto ? (
+              <span className="line-clamp-1 text-[11px] text-muted-foreground">
+                {desc.subtexto}
+              </span>
+            ) : null}
+          </TooltipHint>
         );
       },
     },

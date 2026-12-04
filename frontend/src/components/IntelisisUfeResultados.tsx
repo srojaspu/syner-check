@@ -8,6 +8,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { TooltipHint } from "./TooltipHint";
 import {
   Empty,
   EmptyDescription,
@@ -114,52 +115,57 @@ export function IntelisisUfeResultados({
       actions={
         <>
           {reenvio.habilitado ? (
+            <TooltipHint content="Encola los documentos marcados en la cola del ERP">
+              <Button
+                type="button"
+                disabled={!reenvio.total}
+                onClick={reenvio.onReenviar}
+              >
+                Reenviar selección{reenvio.total ? ` (${reenvio.total})` : ""}
+              </Button>
+            </TooltipHint>
+          ) : null}
+          <TooltipHint content={tituloSunat}>
             <Button
               type="button"
-              disabled={!reenvio.total}
-              onClick={reenvio.onReenviar}
-              title="Encola los documentos marcados en la cola del ERP"
+              variant="outline"
+              disabled={!sunat.total || sunat.busy || sunat.disabled || sunat.excedido}
+              onClick={sunat.onValidar}
             >
-              Reenviar selección{reenvio.total ? ` (${reenvio.total})` : ""}
+              {sunat.busy ? (
+                <HugeiconsIcon
+                  icon={Loading02Icon}
+                  size={16}
+                  strokeWidth={2}
+                  className="animate-spin"
+                  aria-hidden
+                />
+              ) : null}{" "}
+              Validar en SUNAT{sunat.total ? ` (${sunat.total})` : ""}
             </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!sunat.total || sunat.busy || sunat.disabled || sunat.excedido}
-            onClick={sunat.onValidar}
-            title={tituloSunat}
-          >
-            {sunat.busy ? (
-              <HugeiconsIcon
-                icon={Loading02Icon}
-                size={16}
-                strokeWidth={2}
-                className="animate-spin"
-                aria-hidden
-              />
-            ) : null}{" "}
-            Validar en SUNAT{sunat.total ? ` (${sunat.total})` : ""}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={!exportar.total}
-            onClick={exportar.onExportar}
-            title={
+          </TooltipHint>
+          <TooltipHint
+            content={
               exportar.truncado
                 ? "El listado esta recortado: el archivo lo deja constancia"
                 : "Exporta los documentos mostrados"
             }
           >
-            <HugeiconsIcon
-              icon={FileDownIcon}
-              size={16}
-              strokeWidth={2}
-              aria-hidden
-            />{" "}
-            Exportar Excel{exportar.total ? ` (${exportar.total})` : ""}
-          </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!exportar.total}
+              onClick={exportar.onExportar}
+            >
+              <HugeiconsIcon
+                icon={FileDownIcon}
+                size={16}
+                strokeWidth={2}
+                aria-hidden
+              />{" "}
+              Exportar Excel{exportar.total ? ` (${exportar.total})` : ""}
+            </Button>
+          </TooltipHint>
         </>
       }
     >

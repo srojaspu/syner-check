@@ -39,6 +39,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TooltipHint } from "@/components/TooltipHint";
 import {
   Table,
   TableBody,
@@ -156,25 +157,26 @@ export default function SerieSucursalPage({
         </div>
 
         <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={loading}
-            onClick={() => void fetchItems()}
-            title="Refrescar catálogo"
-          >
-            <HugeiconsIcon
-              icon={RefreshIcon}
-              size={15}
-              strokeWidth={2}
-              className={loading ? "animate-spin" : ""}
-              aria-hidden
-            />
-            <span className="sr-only sm:not-sr-only sm:inline-block">
-              Refrescar
-            </span>
-          </Button>
+          <TooltipHint content="Refrescar catálogo">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={loading}
+              onClick={() => void fetchItems()}
+            >
+              <HugeiconsIcon
+                icon={RefreshIcon}
+                size={15}
+                strokeWidth={2}
+                className={loading ? "animate-spin" : ""}
+                aria-hidden
+              />
+              <span className="sr-only sm:not-sr-only sm:inline-block">
+                Refrescar
+              </span>
+            </Button>
+          </TooltipHint>
 
           <Button
             type="button"
@@ -378,37 +380,39 @@ export default function SerieSucursalPage({
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          onClick={() => setEditingItem(item)}
-                          title={`Editar sucursal #${item.sucursal}`}
-                          aria-label={`Editar sucursal #${item.sucursal}`}
-                        >
-                          <HugeiconsIcon
-                            icon={Edit02Icon}
-                            size={14}
-                            strokeWidth={2}
-                            aria-hidden
-                          />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          onClick={() => setDeletingItem(item)}
-                          className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                          title={`Eliminar sucursal #${item.sucursal}`}
-                          aria-label={`Eliminar sucursal #${item.sucursal}`}
-                        >
-                          <HugeiconsIcon
-                            icon={Delete02Icon}
-                            size={14}
-                            strokeWidth={2}
-                            aria-hidden
-                          />
-                        </Button>
+                        <TooltipHint content={`Editar sucursal #${item.sucursal}`}>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            onClick={() => setEditingItem(item)}
+                            aria-label={`Editar sucursal #${item.sucursal}`}
+                          >
+                            <HugeiconsIcon
+                              icon={Edit02Icon}
+                              size={14}
+                              strokeWidth={2}
+                              aria-hidden
+                            />
+                          </Button>
+                        </TooltipHint>
+                        <TooltipHint content={`Eliminar sucursal #${item.sucursal}`}>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            onClick={() => setDeletingItem(item)}
+                            className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                            aria-label={`Eliminar sucursal #${item.sucursal}`}
+                          >
+                            <HugeiconsIcon
+                              icon={Delete02Icon}
+                              size={14}
+                              strokeWidth={2}
+                              aria-hidden
+                            />
+                          </Button>
+                        </TooltipHint>
                       </div>
                     </TableCell>
                   </TableRow>

@@ -10,6 +10,7 @@ import { OperationsHost } from "./operations/OperationsHost";
 import { OperationsProvider } from "./operations/OperationsContext";
 import ComprobantesPage from "./pages/ComprobantesPage";
 import { ThemeProvider } from "./theme/ThemeContext";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 // La pantalla nueva entra por separado: el bundle del flujo actual no crece
 // y, si el backend de Intelisis falla, la pantalla 1 ni se entera (D4).
@@ -127,9 +128,11 @@ function Workspace() {
 export default function App() {
   return (
     <ThemeProvider>
-      <NotificationProvider>
-        <Workspace />
-      </NotificationProvider>
+      <TooltipProvider delay={180}>
+        <NotificationProvider>
+          <Workspace />
+        </NotificationProvider>
+      </TooltipProvider>
     </ThemeProvider>
   );
 }

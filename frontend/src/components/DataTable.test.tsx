@@ -229,7 +229,7 @@ describe("DataTable interactions", () => {
     const [row] = makeRows(1);
     render(<Harness rows={[{ ...row, contactName: longName }]} />);
 
-    const name = screen.getByTitle(longName);
+    const name = screen.getByText(longName);
     expect(name.textContent).toBe(longName);
     expect(name.className).toContain("w-full");
     expect(name.className).toContain("[contain:inline-size]");

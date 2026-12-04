@@ -1,4 +1,5 @@
 import { cn } from "cn";
+import { TooltipHint } from "@/components/TooltipHint";
 import { numeroFmt } from "./format";
 
 export type PosRankingTone = "neutral" | "ok" | "warn" | "critical";
@@ -44,10 +45,10 @@ export function PosRankingBars({
       {visible.map((item) => {
         const tone = item.tone ?? "neutral";
         return (
-          <li
+          <TooltipHint
             key={item.label}
-            className="flex flex-col gap-1"
-            title={`${item.label}: ${numeroFmt.format(item.value)}`}
+            render={<li className="flex cursor-help flex-col gap-1" />}
+            content={`${item.label}: ${numeroFmt.format(item.value)}`}
           >
             <div className="flex items-baseline justify-between gap-2 text-xs">
               <span className="min-w-0 truncate font-medium">{item.label}</span>
@@ -69,7 +70,7 @@ export function PosRankingBars({
                 {item.hint}
               </span>
             ) : null}
-          </li>
+          </TooltipHint>
         );
       })}
     </ul>

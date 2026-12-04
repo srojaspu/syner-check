@@ -1,6 +1,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
+import { TooltipHint } from "./TooltipHint";
 import { formatDateTime, formatMoney } from "../api/format";
 import { estadoFlujoIntelisis } from "../api/intelisisFlujo";
 import type { TipoDocumento, Voucher } from "../api/types";
@@ -38,10 +39,12 @@ function FlowBadge({
   full: string;
 }) {
   return (
-    <Badge variant={variant} title={full} aria-label={full}>
-      <span className="sm:hidden">{short}</span>
-      <span className="hidden sm:inline">{full}</span>
-    </Badge>
+    <TooltipHint content={full}>
+      <Badge variant={variant} aria-label={full}>
+        <span className="sm:hidden">{short}</span>
+        <span className="hidden sm:inline">{full}</span>
+      </Badge>
+    </TooltipHint>
   );
 }
 
@@ -134,12 +137,15 @@ export function voucherColumns(
         const { text, iso } = formatDateTime(doc.createdDate, doc.date);
         const hasTime = Boolean((doc.createdDate ?? "").trim());
         return (
-          <span className="datetime tabular-nums" title={iso}>
+          <TooltipHint
+            render={<span className="datetime cursor-help tabular-nums" />}
+            content={`Fecha completa: ${iso}`}
+          >
             {text}
             {hasTime ? null : (
               <small className="no-time ml-1 text-muted-foreground">s/h</small>
             )}
-          </span>
+          </TooltipHint>
         );
       },
     },
@@ -154,13 +160,22 @@ export function voucherColumns(
       },
       cell: ({ row }) => {
         const name = row.original.contactName || row.original.contact?.name;
+        if (!name) {
+          return (
+            <span className="block w-full truncate [contain:inline-size]">
+              —
+            </span>
+          );
+        }
         return (
-          <span
-            className="block w-full truncate [contain:inline-size]"
-            title={name ?? undefined}
+          <TooltipHint
+            render={
+              <span className="block w-full cursor-help truncate [contain:inline-size]" />
+            }
+            content={name}
           >
-            {name || "—"}
-          </span>
+            {name}
+          </TooltipHint>
         );
       },
     },
