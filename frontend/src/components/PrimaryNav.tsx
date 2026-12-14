@@ -7,6 +7,7 @@ const ITEMS: { ruta: AppRoute; href: string; label: string }[] = [
   { ruta: "terminales", href: "#/terminales", label: "Terminales" },
   { ruta: "intelisis-ufe", href: "#/intelisis-ufe", label: "Intelisis UFE" },
   { ruta: "series-sucursal", href: "#/series-sucursal", label: "Series Sucursal" },
+  { ruta: "observabilidad", href: "#/observabilidad", label: "Observabilidad" },
 ];
 
 /**

@@ -1,0 +1,377 @@
+"""Wiring HTTP del módulo de Observabilidad.
+
+Traduce los casos de uso a la envoltura común del contrato
+(``request_id``, ``etl_version``, ``generado_en``, ``ventana``, ``datos``,
+``avisos``), aplica caché en proceso con ``TTLCache`` invalidada por
+``etl_version``, registra métricas ODD en JSON y convierte errores a HTTP.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+from datetime import date, datetime, timedelta
+from typing import Any, Callable
+
+from fastapi import HTTPException
+
+from app.logging_setup import request_id_var
+from src.application import observabilidad as casos
+from src.application.observabilidad_ports import MetricReader
+from src.application.pos_logs_cache import TTLCache
+from src.domain.errors import InvalidRangeError, UpstreamError
+from src.domain.observabilidad import (
+    DEFAULT_RANGE_DAYS,
+    FRESCURA_MART_STALE_MIN,
+    validar_estado_alerta,
+    validar_limit,
+    validar_orden_incidencia,
+    validar_rango,
+)
+from src.domain.pos_logs import LIMA_TZ
+from src.infrastructure.observabilidad_sql import ObservabilidadSqlAdapter
+
+logger = logging.getLogger("syner_check.observabilidad")
+
+_lock = threading.Lock()
+_cache: TTLCache | None = None
+_reader: MetricReader | None = None
+_reader_initialized = False
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = (os.getenv(name, "") or "").strip()
+    try:
+        return int(raw) if raw else default
+    except ValueError:
+        return default
+
+
+def _ttl() -> float:
+    raw = (os.getenv("OBS_CACHE_TTL_SECONDS", "") or "").strip()
+    try:
+        value = float(raw) if raw else 60.0
+    except ValueError:
+        value = 60.0
+    return max(1.0, value)
+
+
+# La versión del ETL solo cambia al cerrar un ciclo (~5 min): 5 s de caché
+# evitan un viaje a BD por request sin retrasar la invalidación.
+_VERSION_TTL = 5.0
+
+
+def _stale_min() -> int:
+    """Margen sin refresh del mart antes de declarar el ETL caído."""
+    return max(1, _env_int("OBS_FRESCURA_STALE_MIN", FRESCURA_MART_STALE_MIN))
+
+
+def _build_reader() -> MetricReader | None:
+    from syner_check.config import is_obs_configured
+
+    if not is_obs_configured():
+        return None
+    return ObservabilidadSqlAdapter()
+
+
+def _deps() -> tuple[MetricReader | None, TTLCache]:
+    """Singletons perezosos: una caché y un lector por proceso."""
+    global _cache, _reader, _reader_initialized
+    with _lock:
+        if _cache is None:
+            _cache = TTLCache(
+                max_entries=max(1, _env_int("OBS_CACHE_MAX_ENTRIES", 64)),
+                max_bytes=max(
+                    1024 * 1024, _env_int("OBS_CACHE_MAX_BYTES", 16 * 1024 * 1024)
+                ),
+            )
+        if not _reader_initialized:
+            _reader = _build_reader()
+            _reader_initialized = True
+    return _reader, _cache
+
+
+def reset_deps() -> None:
+    """Limpia singletons (pruebas o cambio de configuración)."""
+    global _cache, _reader, _reader_initialized
+    with _lock:
+        _cache = None
+        _reader = None
+        _reader_initialized = False
+
+
+def _ahora() -> datetime:
+    return datetime.now(LIMA_TZ)
+
+
+def _ventana(desde: date, hasta: date) -> dict[str, str]:
+    return {
+        "desde": desde.isoformat(),
+        "hasta": hasta.isoformat(),
+        "tz": "America/Lima",
+    }
+
+
+def _rango(desde: str | None, hasta: str | None) -> tuple[date, date, dict[str, str]]:
+    hoy = _ahora().date()
+    desde_txt = desde or (hoy - timedelta(days=DEFAULT_RANGE_DAYS - 1)).isoformat()
+    hasta_txt = hasta or hoy.isoformat()
+    inicio, fin = validar_rango(desde_txt, hasta_txt)
+    return inicio, fin, _ventana(inicio, fin)
+
+
+def _version(reader: MetricReader, cache: TTLCache) -> int:
+    """``etl_version`` con caché de 5 s: evita un round-trip por request.
+
+    La versión solo cambia cuando termina un ciclo del ETL (cada ~5 min), así
+    que un margen corto no retrasa la invalidación de forma perceptible.
+    """
+    return int(
+        cache.get_or_load("obs:etl_version", reader.etl_version, _VERSION_TTL)
+        or 0
+    )
+
+
+def _aviso_frescura(fila: dict[str, Any]) -> str:
+    lag = fila.get("lag_min")
+    umbral = fila.get("umbral_min")
+    if isinstance(lag, int):
+        if lag >= 120:
+            edad = f"{round(lag / 60)} h"
+        else:
+            edad = f"{lag} min"
+    else:
+        edad = "sin dato"
+    etl = fila.get("etl_estado") or "N/D"
+    sufijo = "ETL ERROR" if fila.get("motivo") == "etl_error" else f"ETL {etl}"
+    mart_lag = fila.get("mart_lag_min")
+    if fila.get("mart_estancado") and isinstance(mart_lag, int):
+        sufijo = f"{sufijo}, mart sin refrescar hace {mart_lag} min"
+    return f"{fila.get('fuente')}: dato de hace {edad} (umbral {umbral} min · {sufijo})"
+
+
+def _cache_frescura(version: int) -> str:
+    """Clave única compartida por ``/frescura`` y los avisos de cada respuesta."""
+    return f"obs:frescura:{version}"
+
+
+def _cargar_frescura(reader: MetricReader) -> dict[str, Any]:
+    return casos.obtener_frescura(reader, stale_min=_stale_min())
+
+
+def _avisos(
+    reader: MetricReader, cache: TTLCache, version: int
+) -> list[str]:
+    datos = cache.get_or_load(
+        _cache_frescura(version),
+        lambda: _cargar_frescura(reader),
+        _ttl(),
+    )
+    fuentes = (datos or {}).get("fuentes") or []
+    return [
+        _aviso_frescura(fila)
+        for fila in fuentes
+        if fila.get("estado") == "atrasado"
+        or (fila.get("etl_estado") or "").upper() == "ERROR"
+    ]
+
+
+def _envolver(
+    endpoint: str,
+    ventana: dict[str, Any] | None,
+    loader: Callable[[MetricReader], Any],
+    *,
+    cache_params: dict[str, Any] | None = None,
+    cache_key: Callable[[int], str] | None = None,
+    incluir_avisos: bool = True,
+) -> dict[str, Any]:
+    reader, cache = _deps()
+    if reader is None:
+        raise HTTPException(503, "Observabilidad no configurada.")
+
+    started = time.perf_counter()
+    try:
+        version = _version(reader, cache)
+        params = cache_params if cache_params is not None else ventana
+        key = (
+            cache_key(version)
+            if cache_key is not None
+            else (
+                f"obs:{endpoint}:{version}:"
+                f"{json.dumps(params, sort_keys=True, default=str)}"
+            )
+        )
+        cache_hit = cache.get(key) is not None
+        datos = cache.get_or_load(key, lambda: loader(reader), _ttl())
+    except InvalidRangeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except UpstreamError as exc:
+        logger.warning(
+            "obs.upstream_error endpoint=%s code=%s err=%s cause=%s",
+            endpoint,
+            exc.code,
+            exc,
+            exc.__cause__,
+        )
+        raise HTTPException(
+            503, exc.public_message or "Mart no disponible."
+        ) from exc
+
+    mart_ms = round((time.perf_counter() - started) * 1000)
+    avisos: list[str] = []
+    if incluir_avisos:
+        try:
+            avisos = _avisos(reader, cache, version)
+        except Exception:  # noqa: BLE001 - la frescura no tumba el endpoint
+            logger.debug("obs.avisos_unavailable endpoint=%s", endpoint, exc_info=True)
+
+    logger.info(
+        "obs.query endpoint=%s cache_hit=%s mart_ms=%d etl_version=%d avisos=%d",
+        endpoint,
+        cache_hit,
+        mart_ms,
+        version,
+        len(avisos),
+    )
+    return {
+        "request_id": request_id_var.get(),
+        "etl_version": version,
+        "generado_en": _ahora().isoformat(timespec="seconds"),
+        "ventana": ventana,
+        "datos": datos,
+        "avisos": avisos,
+    }
+
+
+# --- endpoints --------------------------------------------------------------
+def resumen() -> dict[str, Any]:
+    return _envolver("resumen", None, casos.obtener_resumen)
+
+
+def frescura() -> dict[str, Any]:
+    return _envolver(
+        "frescura",
+        None,
+        _cargar_frescura,
+        cache_key=_cache_frescura,
+        incluir_avisos=False,
+    )
+
+
+def fe_serie(desde: str | None, hasta: str | None) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    return _envolver(
+        "fe.serie",
+        ventana,
+        lambda reader: casos.serie_fe(reader, inicio, fin),
+    )
+
+
+def fe_embudo(desde: str | None, hasta: str | None) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    return _envolver(
+        "fe.embudo",
+        ventana,
+        lambda reader: casos.embudo_fe(reader, inicio, fin),
+    )
+
+
+def fe_incidencias(
+    desde: str | None,
+    hasta: str | None,
+    *,
+    limit: Any = None,
+    orden: Any = None,
+) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    limite = validar_limit(limit)
+    orden_v = validar_orden_incidencia(orden)
+    return _envolver(
+        "fe.incidencias",
+        ventana,
+        lambda reader: casos.incidencias_fe(
+            reader, inicio, fin, limit=limite, orden=orden_v
+        ),
+        cache_params={**ventana, "limit": limite, "orden": orden_v},
+    )
+
+
+def fe_diagnostico(desde: str | None, hasta: str | None) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    return _envolver(
+        "fe.diagnostico",
+        ventana,
+        lambda reader: casos.diagnostico_fe(reader, inicio, fin),
+    )
+
+
+def sunat_uso(desde: str | None, hasta: str | None) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    return _envolver(
+        "sunat.uso",
+        ventana,
+        lambda reader: casos.uso_sunat(reader, inicio, fin),
+    )
+
+
+def sunat_trabajos(
+    desde: str | None, hasta: str | None, *, limit: Any = None
+) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    limite = validar_limit(limit)
+    return _envolver(
+        "sunat.trabajos",
+        ventana,
+        lambda reader: casos.trabajos_sunat(
+            reader, inicio, fin, limit=limite
+        ),
+        cache_params={**ventana, "limit": limite},
+    )
+
+
+def pos_backlog(desde: str | None, hasta: str | None) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    return _envolver(
+        "pos.backlog",
+        ventana,
+        lambda reader: casos.backlog_pos(reader, inicio, fin),
+    )
+
+
+def pos_envios(desde: str | None, hasta: str | None) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    return _envolver(
+        "pos.envios",
+        ventana,
+        lambda reader: casos.envios_pos(reader, inicio, fin),
+    )
+
+
+def pos_firmas(
+    desde: str | None, hasta: str | None, *, limit: Any = None
+) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    limite = validar_limit(limit)
+    return _envolver(
+        "pos.firmas",
+        ventana,
+        lambda reader: casos.firmas_pos(reader, inicio, fin, limit=limite),
+        cache_params={**ventana, "limit": limite},
+    )
+
+
+def alertas(*, estado: Any = None, limit: Any = None) -> dict[str, Any]:
+    estado_v = validar_estado_alerta(estado)
+    limite = validar_limit(limit, default=50)
+    return _envolver(
+        "alertas",
+        None,
+        lambda reader: casos.listar_alertas(
+            reader, estado=estado_v, limit=limite
+        ),
+        cache_params={"estado": estado_v, "limit": limite},
+        incluir_avisos=False,
+    )

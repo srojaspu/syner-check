@@ -3,7 +3,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Loading02Icon } from "@hugeicons/core-free-icons";
 import { Account, AppShell, LoginCard, TopBar } from "./components/AppShell";
 import { PrimaryNav } from "./components/PrimaryNav";
-import { useHashRoute } from "./hooks/useHashRoute";
+import { useHashUbicacion } from "./hooks/useHashRoute";
 import { useSession } from "./hooks/useSession";
 import { NotificationProvider } from "./components/NotificationCenter";
 import { OperationsHost } from "./operations/OperationsHost";
@@ -17,6 +17,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 const IntelisisUfePage = lazy(() => import("./pages/IntelisisUfePage"));
 const SerieSucursalPage = lazy(() => import("./pages/SerieSucursalPage"));
 const TerminalesPage = lazy(() => import("./pages/TerminalesPage"));
+const ObservabilidadPage = lazy(() => import("./pages/ObservabilidadPage"));
 
 function PageSkeleton() {
   return (
@@ -39,7 +40,8 @@ function PageSkeleton() {
 
 function Workspace() {
   const { user, ready, onAuthFailure } = useSession();
-  const ruta = useHashRoute();
+  const ubicacion = useHashUbicacion();
+  const ruta = ubicacion.seccion;
 
   // Intelisis UFE y Series Sucursal se montan la primera vez que se visitan
   // y se quedan montadas (ocultas) para no abortar estado ni refetches.
@@ -50,10 +52,14 @@ function Workspace() {
   const [visitedTerminales, setVisitedTerminales] = useState(
     ruta === "terminales",
   );
+  const [visitedObservabilidad, setVisitedObservabilidad] = useState(
+    ruta === "observabilidad",
+  );
   useEffect(() => {
     if (ruta === "intelisis-ufe") setVisitedUfe(true);
     if (ruta === "series-sucursal") setVisitedSeries(true);
     if (ruta === "terminales") setVisitedTerminales(true);
+    if (ruta === "observabilidad") setVisitedObservabilidad(true);
   }, [ruta]);
 
   if (!ready) {
@@ -76,6 +82,7 @@ function Workspace() {
   const enUfe = ruta === "intelisis-ufe";
   const enSeries = ruta === "series-sucursal";
   const enTerminales = ruta === "terminales";
+  const enObservabilidad = ruta === "observabilidad";
 
   return (
     <OperationsProvider onAuthFailure={onAuthFailure}>
@@ -115,6 +122,21 @@ function Workspace() {
           <div hidden={!enTerminales} aria-hidden={!enTerminales || undefined}>
             <Suspense fallback={<PageSkeleton />}>
               <TerminalesPage onAuthFailure={onAuthFailure} />
+            </Suspense>
+          </div>
+        ) : null}
+
+        {visitedObservabilidad ? (
+          <div
+            hidden={!enObservabilidad}
+            aria-hidden={!enObservabilidad || undefined}
+          >
+            <Suspense fallback={<PageSkeleton />}>
+              <ObservabilidadPage
+                onAuthFailure={onAuthFailure}
+                activo={enObservabilidad}
+                vista={ubicacion.vista}
+              />
             </Suspense>
           </div>
         ) : null}

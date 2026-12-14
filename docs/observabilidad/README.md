@@ -158,7 +158,7 @@ El detalle de tablas, índices, vistas y ETL está en [`mart.sql`](mart.sql). Re
 | `obs.libro_ple` | ejecución (P1) | `LogGeneracionPLE` |
 | `obs.sire_carga` | carga (P1) | `SIRE_ControlCargas` |
 | `obs.pos_evento_backlog` | snapshot diario por tipo (`U`/`I`) — permite medir tendencia del backlog | `PU_SynerPOS.EventoD` |
-| `obs.pos_envio_dia` | día + sucursal (`no_enviados` líneas, `documentos` únicos, `importe`) | `PU_SynerPOS.MovSynerPos` |
+| `obs.pos_envio_dia` | día + sucursal (`no_enviados` líneas, `documentos` únicos, `importe`) — **flujo diario**, no snapshot | `PU_SynerPOS.MovSynerPos` |
 | `obs.pos_firma` | día + firma normalizada | `PU_SynerPOS.SynerLogPU` |
 | `obs.almacen_lote_dia` | snapshot diario + estado + calidad de fechas (P1) | `Rmand2.entradaLote` |
 | `obs.acceso_login_dia` | día (P1) | `Rmand2.LoginAttempt` |

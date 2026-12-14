@@ -1,0 +1,299 @@
+"""Adaptador SQL de Observabilidad contra una conexión falsa."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+
+from src.domain.errors import UpstreamError
+from src.domain.pos_logs import LIMA_TZ
+from src.infrastructure.observabilidad_sql import (
+    _ORDEN_INCIDENCIA_SQL,
+    ObservabilidadSqlAdapter,
+    _normalize,
+)
+
+
+class FakeCursor:
+    def __init__(self, owner: "FakeConnection") -> None:
+        self.owner = owner
+        self.description: list[tuple[str]] = []
+        self._rows: list[tuple] = []
+
+    def execute(self, sql, *params):
+        self.owner.executed.append((sql, params))
+        if self.owner.error is not None:
+            raise self.owner.error
+        self.description, self._rows = self.owner.responses.pop(0)
+
+    def fetchall(self):
+        return list(self._rows)
+
+
+class FakeConnection:
+    def __init__(self, responses=None, error=None) -> None:
+        self.responses = list(responses or [])
+        self.error = error
+        self.executed: list[tuple] = []
+
+    def cursor(self):
+        return FakeCursor(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+@contextmanager
+def factory_for(connection: FakeConnection):
+    yield connection
+
+
+def _adapter(connection: FakeConnection) -> ObservabilidadSqlAdapter:
+    return ObservabilidadSqlAdapter(connection_factory=lambda: factory_for(connection))
+
+
+def test_normaliza_decimal_fechas_y_datetime_a_lima():
+    assert _normalize(Decimal("354861.72")) == 354861.72
+    assert _normalize(date(2026, 12, 12)) == "2026-12-12"
+    assert _normalize(datetime(2026, 12, 14, 11, 31, 11)) == "2026-12-14T11:31:11-05:00"
+    aware = datetime(2026, 12, 14, 16, 31, tzinfo=LIMA_TZ)
+    assert _normalize(aware) == "2026-12-14T16:31:00-05:00"
+
+
+def test_etl_version_lee_ultimo_ok():
+    cn = FakeConnection(responses=[([("v",)], [(1842,)])])
+    assert _adapter(cn).etl_version() == 1842
+    sql, params = cn.executed[0]
+    assert "obs.etl_ejecucion" in sql and "estado = 'OK'" in sql
+    assert params == ()
+
+
+def test_comparativa_pos_usa_ultimo_snapshot_y_el_anterior_al_corte():
+    hoy = datetime.now(LIMA_TZ).date()
+    corte_previo = (hoy - timedelta(days=7)).isoformat()
+    cn = FakeConnection(
+        responses=[
+            ([("v",)], [(164,)]),
+            ([("v",)], [(157,)]),
+            ([("llamadas",), ("limitadas",)], [(6000, 500)]),
+            ([("llamadas",), ("limitadas",)], [(5000, 300)]),
+            ([("actual",), ("previo",)], [(4433, 4420)]),
+        ]
+    )
+    data = _adapter(cn).comparativa(7)
+
+    assert data["pos_pendientes_actual"] == 4433
+    assert data["pos_pendientes_previo"] == 4420
+    sql, params = cn.executed[4]
+    assert "AS actual" in sql and "AS previo" in sql
+    assert "WHERE dia <= ?" in sql
+    # Regresión: la rama previa no debe compararse contra el MAX(dia) global,
+    # que dejaba el delta de POS siempre en NULL.
+    assert "obs.pos_evento_backlog) AND dia <= " not in sql
+    assert params == (corte_previo,)
+
+
+def test_comparativa_pos_sin_dato_conserva_none():
+    cn = FakeConnection(
+        responses=[
+            ([("v",)], [(0,)]),
+            ([("v",)], [(0,)]),
+            ([("llamadas",), ("limitadas",)], [(0, 0)]),
+            ([("llamadas",), ("limitadas",)], [(0, 0)]),
+            ([("actual",), ("previo",)], [(None, None)]),
+        ]
+    )
+    data = _adapter(cn).comparativa(7)
+
+    assert data["pos_pendientes_actual"] is None
+    assert data["pos_pendientes_previo"] is None
+
+
+def test_serie_fe_usa_promedio_ponderado_y_parametros():
+    cn = FakeConnection(
+        responses=[
+            (
+                [
+                    ("dia",),
+                    ("ejecuciones",),
+                    ("errores",),
+                    ("omitidos",),
+                    ("ms_prom",),
+                    ("ms_p50",),
+                    ("ms_p95",),
+                    ("ms_max",),
+                ],
+                [
+                    (
+                        date(2026, 12, 13),
+                        979,
+                        0,
+                        0,
+                        Decimal("2003"),
+                        1740,
+                        5120,
+                        16490,
+                    )
+                ],
+            )
+        ]
+    )
+    rows = _adapter(cn).serie_fe("2026-12-08", "2026-12-14")
+    assert rows[0]["dia"] == "2026-12-13"
+    assert rows[0]["ms_prom"] == 2003.0
+    sql, params = cn.executed[0]
+    assert "SUM(f.ms_suma) / NULLIF(SUM(f.con_duracion), 0)" in sql
+    assert "fe_latencia_dia" in sql
+    assert params == ("2026-12-08", "2026-12-14")
+    assert "?" in sql
+
+
+def test_incidencias_fe_usa_mapa_cerrado_para_orden():
+    assert _ORDEN_INCIDENCIA_SQL["importe"].startswith("SUM(importe) DESC")
+    assert _ORDEN_INCIDENCIA_SQL["casos"].startswith("SUM(casos) DESC")
+    cn = FakeConnection(
+        responses=[
+            (
+                [
+                    ("firma",),
+                    ("estado",),
+                    ("procesamiento",),
+                    ("casos",),
+                    ("importe",),
+                    ("primera",),
+                    ("ultima",),
+                ],
+                [
+                    (
+                        "Firma X",
+                        "Incidencia",
+                        "Incidencia",
+                        6,
+                        Decimal("346493.73"),
+                        date(2026, 11, 18),
+                        date(2026, 12, 12),
+                    )
+                ],
+            ),
+            ([("total_casos",), ("total_importe",)], [(21, Decimal("354861.72"))]),
+        ]
+    )
+    data = _adapter(cn).incidencias_fe(
+        "2026-11-15", "2026-12-14", limit=21, orden="importe"
+    )
+    assert data["total_importe"] == 354861.72
+    assert data["items"][0]["importe"] == 346493.73
+    assert data["items"][0]["primera"] == "2026-11-18"
+    sql, params = cn.executed[0]
+    assert "SUM(importe) DESC" in sql
+    assert "TOP (?)" in sql
+    assert params == (21, "2026-11-15", "2026-12-14")
+
+
+def test_diagnostico_fe_separa_recientes_de_zombis():
+    bloqueo_cols = [
+        ("log_id",),
+        ("id_venta",),
+        ("documento",),
+        ("sucursal",),
+        ("etapa",),
+        ("fecha_inicio",),
+        ("min_en_proceso",),
+        ("es_zombi",),
+    ]
+    cn = FakeConnection(
+        responses=[
+            (
+                [
+                    ("error_numero",),
+                    ("error_procedimiento",),
+                    ("etapa",),
+                    ("sucursal",),
+                    ("casos",),
+                    ("ultimo",),
+                ],
+                [(50000, "SPPUFE_UBL21", "GENERACION_FE", 105, 12, None)],
+            ),
+            (
+                bloqueo_cols,
+                [
+                    (1, 10, "110-1", 110, "ESPERANDO_HASH", None, 42, 0),
+                    (2, 20, "110-2", 110, "ESPERANDO_HASH", None, 5000, 1),
+                ],
+            ),
+            (
+                [
+                    ("total",),
+                    ("ok",),
+                    ("revision_manual",),
+                    ("seg_prom",),
+                ],
+                [(48, 47, 1, 4)],
+            ),
+        ]
+    )
+    data = _adapter(cn).diagnostico_fe("2026-12-08", "2026-12-14")
+    assert len(data["bloqueos"]["recientes"]) == 1
+    assert len(data["bloqueos"]["zombis_historicos"]) == 1
+    assert "es_zombi" not in data["bloqueos"]["recientes"][0]
+    assert data["reenvios"]["revision_manual"] == 1
+
+
+def test_alertas_resuelta_filtra_por_estado_y_limita():
+    cn = FakeConnection(
+        responses=[
+            (
+                [
+                    ("id",),
+                    ("clave",),
+                    ("proceso",),
+                    ("severidad",),
+                    ("valor_actual",),
+                    ("umbral_texto",),
+                    ("mensaje",),
+                    ("accion_sugerida",),
+                    ("ruta_ui",),
+                    ("primera",),
+                    ("ultima",),
+                    ("resuelta_en",),
+                    ("mttr_min",),
+                    ("veces",),
+                    ("estado",),
+                ],
+                [],
+            ),
+            ([("episodios_resueltos",), ("mttr_prom_min",)], [(14, 27)]),
+        ]
+    )
+    data = _adapter(cn).alertas("resuelta", limit=50)
+    assert data["resumen_mttr"] == {
+        "episodios_resueltos": 14,
+        "mttr_prom_min": 27,
+    }
+    sql, params = cn.executed[0]
+    assert "obs.vw_alertas_historial" in sql
+    assert "WHERE estado = 'resuelta'" in sql
+    assert params == (50,)
+
+
+def test_errores_de_base_se_traducen_a_upstream():
+    cn = FakeConnection(error=RuntimeError("login failed for x"))
+    with pytest.raises(UpstreamError) as info:
+        _adapter(cn).frescura()
+    assert info.value.public_message == "Mart no disponible."
+    assert info.value.code == "obs_mart"
+    assert "login failed" not in str(info.value.public_message)
+
+
+def test_frescura_lee_actualizado_para_vigilar_el_mart():
+    cn = FakeConnection(responses=[([("fuente",)], [])])
+    assert _adapter(cn).frescura() == []
+    sql, params = cn.executed[0]
+    assert "obs.vw_frescura" in sql and "actualizado" in sql
+    assert params == ()

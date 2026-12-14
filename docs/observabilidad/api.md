@@ -13,7 +13,7 @@ Prefijo: `/api/observabilidad`. Todas las rutas son **GET** y **read-only**.
   "request_id": "9f8c2b1a4d",
   "etl_version": 1842,
   "generado_en": "2026-12-14T11:40:00-05:00",
-  "ventana": { "desde": "2026-12-07", "hasta": "2026-12-14", "tz": "America/Lima" },
+  "ventana": { "desde": "2026-12-08", "hasta": "2026-12-14", "tz": "America/Lima" },
   "datos": { },
   "avisos": ["POS_Eventos: dato de hace 18 h (umbral 60 min · ETL OK)"]
 }
@@ -36,10 +36,10 @@ Reglas de tipos: fechas `YYYY-MM-DD`; timestamps ISO con offset; duraciones en *
 
 | Parámetro | Tipo | Default | Límite / Whitelist | Error |
 |---|---|---|---|---|
-| `desde` | `YYYY-MM-DD` | hoy − 7 días | — | 400 |
-| `hasta` | `YYYY-MM-DD` | hoy | `>= desde` | 400 |
+| `desde` | `YYYY-MM-DD` | hoy − 6 (7 días inclusive) | — | 400 / 422 |
+| `hasta` | `YYYY-MM-DD` | hoy | `>= desde` | 400 / 422 |
 | rango | días | 7 | ≤ `MAX_RANGE_DAYS` (93) | 400 |
-| `limit` | int | 20 | 1–200 | 400 |
+| `limit` | int | 20 | 1–200 | 422 |
 
 Sin búsqueda libre SQL, sin `ORDER BY` arbitrario, sin SQL en query string. Todo ordenamiento o filtro de categoría usa **listas blancas explícitas** en el servidor.
 
@@ -111,6 +111,9 @@ Banda superior del tablero. Combina frescura de datos con **salud del ETL** para
       "estado": "ok",
       "etl_estado": "OK",
       "etl_ultimo_ok": "2026-12-14T11:35:01-05:00",
+      "actualizado": "2026-12-14T11:35:04-05:00",
+      "mart_lag_min": 1,
+      "mart_estancado": false,
       "motivo": null
     },
     {
@@ -121,6 +124,9 @@ Banda superior del tablero. Combina frescura de datos con **salud del ETL** para
       "estado": "atrasado",
       "etl_estado": "OK",
       "etl_ultimo_ok": "2026-12-14T11:35:04-05:00",
+      "actualizado": "2026-12-14T11:35:04-05:00",
+      "mart_lag_min": 1,
+      "mart_estancado": false,
       "motivo": "origen_sin_actividad"
     }
   ]
@@ -128,6 +134,8 @@ Banda superior del tablero. Combina frescura de datos con **salud del ETL** para
 ```
 
 `estado ∈ {ok, atrasado, sin_dato}`. `motivo ∈ {null, "origen_sin_actividad", "etl_error"}`.
+
+`actualizado` es el último refresh de `obs.frescura`. Si `mart_lag_min` supera `OBS_FRESCURA_STALE_MIN` (15 por defecto), el propio mart dejó de refrescarse: la fuente se marca `atrasado`, `motivo: "etl_error"` y `mart_estancado: true`, aunque el `lag_min` almacenado siguiera siendo bajo (evita un falso verde si el job de SQL Agent se detiene).
 
 ---
 
@@ -444,9 +452,12 @@ Bandeja activa e **historial de episodios** con runbook embebido y MTTR.
 
 | HTTP | Cuándo | `detail` |
 |---|---|---|
-| 400 | Fecha inválida, rango > 93 días, `limit` fuera de rango, `estado`/`orden` fuera de whitelist | Mensaje accionable |
+| 400 | Fecha con forma válida pero inválida, `hasta < desde`, rango > 93 días, `estado`/`orden` fuera de whitelist | Mensaje accionable |
+| 422 | Validación de forma en FastAPI (`limit` fuera de 1–200, fecha con longitud ≠ 10) | Detalle de FastAPI |
 | 401 | Sin sesión | `Autenticación requerida` |
 | 503 | `OBS_ENABLED=false` o mart inaccesible (`UpstreamError`) | `Observabilidad no configurada.` / `Mart no disponible.` |
+
+**Ventana por defecto:** `desde` = hoy − 6, `hasta` = hoy → **7 días calendario inclusivos** (coincide con la comparativa "vs 7d anteriores").
 
 **Regla de degradación:** el 503 por frescura **no existe**. Un dato atrasado se entrega siempre con `avisos`, `estado: "atrasado"` y `motivo` (`origen_sin_actividad` vs `etl_error`).
 

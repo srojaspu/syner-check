@@ -35,6 +35,8 @@
 --   4. SQL Agent job cada 5 min: EXEC obs.sp_refresh_all;
 --   5. SQL Agent job diario (madrugada): EXEC obs.sp_purgar;
 -- =============================================================================
+USE PU_Observabilidad;
+GO
 
 IF SCHEMA_ID(N'obs') IS NULL EXEC(N'CREATE SCHEMA obs');
 GO
@@ -348,6 +350,7 @@ CREATE UNIQUE INDEX ux_alerta_abierta
     ON obs.alerta_evento (clave) WHERE estado = 'abierta';
 CREATE INDEX ix_alerta_evento_estado_primera
     ON obs.alerta_evento (estado, primera DESC);
+GO
 
 -- -----------------------------------------------------------------------------
 -- Normalización determinista de firmas (sin regex, sin PII)
@@ -961,9 +964,10 @@ GO
 CREATE OR ALTER VIEW obs.vw_resumen
 AS
 WITH hoy AS (
+    -- Ventana de 7 días calendario inclusivos (hoy y los 6 anteriores):
+    -- es la misma que usa `comparativa()` en el adaptador para los deltas.
     SELECT CAST(SYSDATETIME() AS date) AS d_hoy,
-           CAST(DATEADD(DAY, -7, SYSDATETIME()) AS date) AS d_7,
-           CAST(DATEADD(DAY, -14, SYSDATETIME()) AS date) AS d_14
+           CAST(DATEADD(DAY, -6, SYSDATETIME()) AS date) AS d_7
 ), fe_hoy AS (
     SELECT SUM(ejecuciones) AS ejecuciones,
            SUM(CASE WHEN estado = 'ERROR' THEN ejecuciones ELSE 0 END) AS errores,
@@ -998,11 +1002,16 @@ WITH hoy AS (
     FROM obs.pos_evento_backlog
     WHERE dia = (SELECT MAX(dia) FROM obs.pos_evento_backlog)
 ), pos_e AS (
+    -- `pos_envio_dia` es flujo diario por sucursal (no snapshot): se suma la
+    -- misma ventana de 7 días que el resto de KPIs y que `envios_pos`.
+    -- El "no enviado hoy" es `pos_evento_backlog`, no esta tabla.
     SELECT SUM(no_enviados) AS no_enviados_lineas,
            SUM(documentos)  AS no_enviados_docs,
            CAST(SUM(importe) AS decimal(18,2)) AS no_enviados_importe,
-           COUNT(DISTINCT sucursal) AS sucursales_afectadas
-    FROM obs.pos_envio_dia
+           COUNT(DISTINCT CASE WHEN documentos > 0 THEN sucursal END) AS sucursales_afectadas
+    FROM obs.pos_envio_dia e
+    CROSS JOIN hoy h
+    WHERE e.dia >= h.d_7
 ), wrk AS (
     SELECT TOP (1) estado, min_sin_latido, diario_activo
     FROM obs.fe_worker_estado
@@ -1054,7 +1063,9 @@ GO
 -- -----------------------------------------------------------------------------
 -- Verificación de compatibilidad (debe devolver 140 o >= 130)
 -- -----------------------------------------------------------------------------
-SELECT DATABASEPROPERTYEX(DB_NAME(), 'CompatibilityLevel') AS compatibilidad;
+SELECT compatibility_level AS compatibilidad
+FROM sys.databases
+WHERE name = DB_NAME();
 
 -- -----------------------------------------------------------------------------
 -- Plan B si no se autoriza base nueva (compat 100 en PUnidas)

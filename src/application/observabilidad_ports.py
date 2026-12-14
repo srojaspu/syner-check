@@ -1,0 +1,79 @@
+"""Puertos del módulo de Observabilidad.
+
+La capa de aplicación solo necesita leer métricas agregadas del mart; no sabe
+si vive en SQL Server, en un archivo o en un fake de pruebas.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+
+class MetricReader(Protocol):
+    """Superficie de lectura del mart ``PU_Observabilidad.obs``.
+
+    Todos los métodos devuelven estructuras JSON-serializables (fechas ISO,
+    montos ``float``) porque el adaptador normaliza los tipos de la base.
+    """
+
+    def etl_version(self) -> int:
+        """Último ``id`` de ``obs.etl_ejecucion`` con estado ``OK``."""
+        ...
+
+    def resumen(self) -> dict[str, Any]:
+        """Fila única de ``obs.vw_resumen`` (métricas del día y 7 días)."""
+        ...
+
+    def comparativa(self, dias: int = 7) -> dict[str, Any]:
+        """Métricas de la ventana actual vs la anterior (para deltas)."""
+        ...
+
+    def frescura(self) -> list[dict[str, Any]]:
+        """Filas de ``obs.vw_frescura`` con salud del ETL y ``actualizado``."""
+        ...
+
+    def serie_fe(self, desde: str, hasta: str) -> list[dict[str, Any]]:
+        """Serie diaria del generador (ejecuciones, errores, p50/p95)."""
+        ...
+
+    def embudo_fe(self, desde: str, hasta: str) -> list[dict[str, Any]]:
+        """Portal Carvajal por estado/procesamiento (solo cargas activas)."""
+        ...
+
+    def incidencias_fe(
+        self, desde: str, hasta: str, *, limit: int, orden: str
+    ) -> dict[str, Any]:
+        """Top incidencias por firma + totales del período completo."""
+        ...
+
+    def diagnostico_fe(self, desde: str, hasta: str) -> dict[str, Any]:
+        """Causa raíz de errores, bloqueos activos/zombis y reenvíos."""
+        ...
+
+    def uso_sunat(self, desde: str, hasta: str) -> list[dict[str, Any]]:
+        """Llamadas HTTP del validador agrupadas por ruta/método/código."""
+        ...
+
+    def trabajos_sunat(
+        self, desde: str, hasta: str, *, limit: int
+    ) -> dict[str, Any]:
+        """Trabajos por estado, causa raíz por ``ErrorTipo`` y últimos fallos."""
+        ...
+
+    def backlog_pos(self, desde: str, hasta: str) -> dict[str, Any]:
+        """Snapshot actual del backlog, tendencia diaria y no enviados."""
+        ...
+
+    def envios_pos(self, desde: str, hasta: str) -> dict[str, Any]:
+        """No enviados por sucursal y su serie diaria."""
+        ...
+
+    def firmas_pos(
+        self, desde: str, hasta: str, *, limit: int
+    ) -> dict[str, Any]:
+        """Top firmas de ``SynerLogPU`` + total de eventos del período."""
+        ...
+
+    def alertas(self, estado: str, *, limit: int) -> dict[str, Any]:
+        """Episodios de alerta + resumen de MTTR."""
+        ...

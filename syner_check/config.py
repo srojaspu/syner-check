@@ -459,3 +459,118 @@ def resolve_graphql_token() -> tuple[str, str]:
     from . import auth as _auth
 
     return _auth.ensure_token(), "auto"
+
+# --- Observabilidad (mart PU_Observabilidad) --------------------------------
+# El mart vive en la misma instancia de Intelisis (172.0.1.156) pero en una
+# base propia. La conexion se deriva de INTELISIS_* salvo que se definan
+# OBS_*: asi se reutiliza el login existente (0 credenciales nuevas) y, si un
+# dia se separa, solo cambia el .env. `pu_reader` (MCP) nunca se usa aqui.
+OBS_DB_DEFAULT = "PU_Observabilidad"
+
+
+def obs_enabled() -> bool:
+    """Interruptor explicito del modulo (OBS_ENABLED=false por defecto)."""
+    import os
+
+    return _is_truthy(os.getenv("OBS_ENABLED", "false"))
+
+
+def get_obs_host() -> str:
+    import os
+
+    return (
+        os.getenv("OBS_HOST", "").strip()
+        or os.getenv("INTELISIS_HOST", "").strip()
+    )
+
+
+def get_obs_user() -> str:
+    import os
+
+    return (
+        os.getenv("OBS_USER", "").strip()
+        or os.getenv("INTELISIS_USER", "").strip()
+    )
+
+
+def get_obs_password() -> str:
+    """Password del login web del mart (nunca se registra ni se imprime)."""
+    import os
+
+    return os.getenv("OBS_PASSWORD", "") or os.getenv("INTELISIS_PASSWORD", "")
+
+
+def is_obs_configured() -> bool:
+    """True cuando el mart esta habilitado y tiene host/login/password."""
+    import os
+
+    trust = (
+        os.getenv("OBS_TRUST_SERVER_CERTIFICATE", "").strip()
+        or os.getenv("INTELISIS_TRUST_SERVER_CERTIFICATE", "").strip()
+    )
+    return bool(
+        obs_enabled()
+        and get_obs_host()
+        and get_obs_user()
+        and get_obs_password()
+        and trust
+    )
+
+
+def get_obs_db_config() -> dict:
+    """Config del mart (solo lectura) reutilizando el login de Intelisis.
+
+    Variables propias (todas opcionales): OBS_HOST, OBS_PORT, OBS_DB,
+    OBS_USER, OBS_PASSWORD, OBS_TRUST_SERVER_CERTIFICATE. Si faltan, se
+    toman de INTELISIS_*. El DBA solo debe conceder SELECT sobre el esquema
+    ``obs`` de PU_Observabilidad (y DENY EXECUTE).
+    """
+    import os
+
+    server = get_obs_host()
+    database = os.getenv("OBS_DB", "").strip() or OBS_DB_DEFAULT
+    uid = get_obs_user()
+    trust_server_certificate = (
+        os.getenv("OBS_TRUST_SERVER_CERTIFICATE", "").strip()
+        or os.getenv("INTELISIS_TRUST_SERVER_CERTIFICATE", "").strip()
+    )
+    if not server:
+        raise RuntimeError(
+            "Missing required DB env var: OBS_HOST or INTELISIS_HOST."
+        )
+    if not uid:
+        raise RuntimeError(
+            "Missing required DB env var: OBS_USER or INTELISIS_USER."
+        )
+    if not get_obs_password():
+        raise RuntimeError(
+            "Missing required DB env var: OBS_PASSWORD or INTELISIS_PASSWORD."
+        )
+    if not trust_server_certificate:
+        raise RuntimeError(
+            "Missing required DB env var: OBS_TRUST_SERVER_CERTIFICATE or "
+            "INTELISIS_TRUST_SERVER_CERTIFICATE."
+        )
+    try:
+        timeout = int(os.getenv("OBS_TIMEOUT", str(DB_TIMEOUT_DEFAULT)))
+    except ValueError:
+        timeout = DB_TIMEOUT_DEFAULT
+    return {
+        "driver": DB_DRIVER_DEFAULT,
+        "server": server,
+        "database": database,
+        "table": "obs",
+        "uid": uid,
+        "trusted": False,
+        "port": (
+            os.getenv("OBS_PORT", "").strip()
+            or os.getenv("INTELISIS_PORT", "").strip()
+        ),
+        "instance": (
+            os.getenv("OBS_INSTANCE", "").strip()
+            or os.getenv("INTELISIS_INSTANCE", "").strip()
+        ),
+        "timeout": timeout,
+        "encrypt": os.getenv("OBS_ENCRYPT", "yes"),
+        "trust_server_certificate": trust_server_certificate,
+    }

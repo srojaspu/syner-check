@@ -16,3 +16,4 @@ docs/*
 odd/
 .playwright-mcp/
 .codegraph/
+.metrics/
