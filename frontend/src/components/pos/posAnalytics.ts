@@ -53,6 +53,8 @@ export interface PosOperationalCards {
     eventosCount: number;
     inconclusas: number;
     cobroSinEmision: number;
+    /** Pedidos donde el operador descartó pagos ya aplicados (API 1.1). */
+    pagosDescartados: number;
     montoRiesgo: string | null;
     pedidos: KpiSubGroup[];
   };
@@ -187,6 +189,28 @@ function resolveBalanceGroup(
 }
 
 /**
+ * Importe a considerar en riesgo para un pedido.
+ *
+ * En los pagos descartados (API 1.1) el dinero realmente aplicado está en
+ * `paid`, que puede ser menor que el total del pedido (`amount`). Se toma el
+ * mayor importe aplicado del pedido para no duplicar el mismo dinero cuando el
+ * operador repitió el descarte.
+ */
+function resolveRiskAmount(groupItems: EnrichedPosLog[]): string | null {
+  let aplicadoMax = -1;
+  for (const item of groupItems) {
+    if (item.clave !== "SALE_PAYMENTS_DISCARDED") continue;
+    const paid = item.parsedValue.paid;
+    const num = typeof paid === "string" ? Number(paid) : Number.NaN;
+    if (Number.isFinite(num) && num >= 0) {
+      aplicadoMax = Math.max(aplicadoMax, num);
+    }
+  }
+  if (aplicadoMax >= 0) return aplicadoMax.toFixed(2);
+  return groupItems.find((item) => item.importe)?.importe ?? null;
+}
+
+/**
  * Analiza en el cliente todos los logs del periodo y construye:
  * - filas enriquecidas con traducción y datos parseados de forma segura
  * - conteos y desgloses de las 5 tarjetas KPI operativas
@@ -263,6 +287,7 @@ export function analyzePosLogs(rawLogs: PosClientLog[]): PosAnalyticsModel {
   let fallidasSinEmision = 0;
   let montoRiesgoCents = 0;
   let tieneMontoRiesgo = false;
+  let fallidasPagosDescartados = 0;
   const pedidosFallidos: KpiSubGroup[] = [];
 
   for (const [groupKey, groupItems] of orders.entries()) {
@@ -272,6 +297,7 @@ export function analyzePosLogs(rawLogs: PosClientLog[]): PosAnalyticsModel {
     let hasSucceeded = false;
     let hasChargeApproved = false;
     let hasInconclusive = false;
+    let hasDiscardedPayments = false;
     let warnEventsInOrder = 0;
 
     for (const ev of groupItems) {
@@ -289,6 +315,7 @@ export function analyzePosLogs(rawLogs: PosClientLog[]): PosAnalyticsModel {
       if (ev.clave === "SALE_EMISSION_SUCCEEDED") hasSucceeded = true;
       if (ev.clave === "SALE_GATEWAY_CHARGE_APPROVED") hasChargeApproved = true;
       if (ev.clave === "SALE_EMISSION_INCONCLUSIVE") hasInconclusive = true;
+      if (ev.clave === "SALE_PAYMENTS_DISCARDED") hasDiscardedPayments = true;
     }
 
     const isChargeWithoutEmission = hasChargeApproved && !hasSucceeded;
@@ -303,6 +330,7 @@ export function analyzePosLogs(rawLogs: PosClientLog[]): PosAnalyticsModel {
       fallidasCount += 1;
       if (hasInconclusive || hasError) fallidasInconclusas += 1;
       else if (isChargeWithoutEmission) fallidasSinEmision += 1;
+      if (hasDiscardedPayments) fallidasPagosDescartados += 1;
 
       for (const ev of groupItems) {
         cardOids.ventas_fallidas.add(ev.oid);
@@ -317,7 +345,7 @@ export function analyzePosLogs(rawLogs: PosClientLog[]): PosAnalyticsModel {
       });
 
       // Sumar monto una sola vez por pedido fallido/inconcluso
-      const amountStr = groupItems.find((x) => x.importe)?.importe;
+      const amountStr = resolveRiskAmount(groupItems);
       if (amountStr) {
         const num = Number(amountStr);
         if (Number.isFinite(num) && num >= 0) {
@@ -423,6 +451,7 @@ export function analyzePosLogs(rawLogs: PosClientLog[]): PosAnalyticsModel {
         eventosCount: cardOids.ventas_fallidas.size,
         inconclusas: fallidasInconclusas,
         cobroSinEmision: fallidasSinEmision,
+        pagosDescartados: fallidasPagosDescartados,
         montoRiesgo:
           fallidasCount === 0
             ? "0.00"

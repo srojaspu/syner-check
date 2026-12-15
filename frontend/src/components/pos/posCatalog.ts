@@ -47,6 +47,12 @@ export const EVENT_DICTIONARY: Record<string, EventCatalogEntry> = {
     mensaje:
       "Falló la emisión del comprobante y el estado final es incierto. Requiere verificación manual.",
   },
+  SALE_PAYMENTS_DISCARDED: {
+    clave: "SALE_PAYMENTS_DISCARDED",
+    corto: "Pagos descartados sin comprobante",
+    mensaje:
+      "El operador salió del pago con importes ya aplicados y los descartó. No se emitió comprobante; el pedido queda abierto para volver a cobrarlo.",
+  },
   BALANCE_FETCH_FAILED: {
     clave: "BALANCE_FETCH_FAILED",
     corto: "Error al consultar caja (bloqueado)",
@@ -80,6 +86,12 @@ export interface PosParsedValue {
   orderNumber?: string;
   amount?: string;
   chargedAmount?: string;
+  /** API 1.1: importe ya aplicado antes de descartar los pagos. */
+  paid?: string;
+  /** API 1.1: medios de pago descartados, separados por coma. */
+  paymentTypes?: string;
+  /** API 1.1: cantidad de pagos descartados (el detalle no se expone). */
+  paymentsCount?: number | string;
   currency?: string;
   elapsedMs?: number | string;
   docType?: string;
@@ -150,6 +162,30 @@ const ENDPOINT_LABELS: Record<string, string> = {
   "/api/tickets": "Tickets",
   "/api/creditnotes": "Notas de crédito",
 };
+
+/**
+ * Medios de pago documentados por la API 1.1. Solo se usan para describir los
+ * pagos descartados; el detalle completo de cada pago no se expone.
+ */
+const PAYMENT_TYPE_LABELS: Record<string, string> = {
+  CASH: "Efectivo",
+  CHANGE: "Vuelto",
+  FREE: "Cortesía",
+  CARD: "Tarjeta (POS externo)",
+  ELECTRONIC: "Pasarela",
+  LOYALTY_POINTS: "Puntos",
+  REDEEM_CREDITNOTE: "Nota de crédito",
+};
+
+export function paymentTypesLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const labels = raw
+    .split(",")
+    .map((code) => code.trim().toUpperCase())
+    .filter(Boolean)
+    .map((code) => PAYMENT_TYPE_LABELS[code] ?? code);
+  return labels.length > 0 ? labels.join(", ") : null;
+}
 
 const ORDER_MSG_RE = /\bOrder\s+(\d{1,12})\b/i;
 const BALANCE_MSG_RE = /\bbalance\s+([A-Za-z0-9_-]{1,24})\b/i;
@@ -306,11 +342,19 @@ export function describePosEvent(
   const caja = balanceNum ? `Caja ${balanceNum}` : null;
   const endpoint = translateEndpoint(parsed.failedEndpoint);
 
+  const aplicado =
+    typeof parsed.paid === "string" && parsed.paid.trim()
+      ? `Aplicado ${parsed.paid.trim()}${parsed.currency ? ` ${parsed.currency}` : ""}`
+      : null;
+  const medios = paymentTypesLabel(parsed.paymentTypes);
+
   const subParts: string[] = [];
   if (caja) subParts.push(caja);
   if (endpoint) subParts.push(endpoint);
   if (comprobante) subParts.push(comprobante);
   if (pasarela && log.clave.startsWith("SALE_GATEWAY_")) subParts.push(pasarela);
+  if (aplicado) subParts.push(aplicado);
+  if (medios) subParts.push(`Medios: ${medios}`);
   if (motivoLegible) subParts.push(motivoLegible);
   if (elapsedLabel) subParts.push(elapsedLabel);
 

@@ -26,8 +26,8 @@ function mkLog(
 }
 
 describe("posCatalog — diccionario y parseo seguro", () => {
-  it("traduce las 10 claves oficiales exactamente al español natural", () => {
-    expect(Object.keys(EVENT_DICTIONARY)).toHaveLength(10);
+  it("traduce las 11 claves oficiales exactamente al español natural", () => {
+    expect(Object.keys(EVENT_DICTIONARY)).toHaveLength(11);
     expect(EVENT_DICTIONARY.SALE_GATEWAY_CHARGE_APPROVED.mensaje).toBe(
       "La pasarela aprobó el cobro con tarjeta exitosamente.",
     );
@@ -45,6 +45,12 @@ describe("posCatalog — diccionario y parseo seguro", () => {
     );
     expect(EVENT_DICTIONARY.SALE_EMISSION_INCONCLUSIVE.mensaje).toBe(
       "Falló la emisión del comprobante y el estado final es incierto. Requiere verificación manual.",
+    );
+    expect(EVENT_DICTIONARY.SALE_PAYMENTS_DISCARDED.corto).toBe(
+      "Pagos descartados sin comprobante",
+    );
+    expect(EVENT_DICTIONARY.SALE_PAYMENTS_DISCARDED.mensaje).toBe(
+      "El operador salió del pago con importes ya aplicados y los descartó. No se emitió comprobante; el pedido queda abierto para volver a cobrarlo.",
     );
     expect(EVENT_DICTIONARY.BALANCE_FETCH_FAILED.mensaje).toBe(
       "Error al consultar la caja abierta. Se han bloqueado las ventas en el terminal.",
@@ -337,5 +343,69 @@ describe("posAnalytics — clasificación de las 5 tarjetas y filtrado interacti
       instancia: "Tienda C",
     });
     expect(c5Sub.map((item) => item.oid)).toEqual(["10"]);
+  });
+});
+
+describe("posAnalytics — API 1.1: pagos descartados (SALE_PAYMENTS_DISCARDED)", () => {
+  function descartado(oid: string, extra: Record<string, unknown> = {}) {
+    return mkLog({
+      oid,
+      nivel: "WARN",
+      clave: "SALE_PAYMENTS_DISCARDED",
+      mensaje:
+        "Applied payments discarded: the operator left the payment screen before emission. Order 03902, PEN 53.47.",
+      value: JSON.stringify({
+        orderNumber: "03902",
+        amount: "53.47",
+        currency: "PEN",
+        paid: "35.00",
+        paymentTypes: "CASH,ELECTRONIC",
+        payments: JSON.stringify([
+          { amount: "20.00", type: "CASH" },
+          { amount: "15.00", type: "ELECTRONIC" },
+        ]),
+        ...extra,
+      }),
+    });
+  }
+
+  it("describe el evento en lenguaje operativo con importe aplicado y medios", () => {
+    const desc = describePosEvent(descartado("1"));
+    expect(desc.mensajeLegible).toBe(
+      "El operador salió del pago con importes ya aplicados y los descartó. No se emitió comprobante; el pedido queda abierto para volver a cobrarlo.",
+    );
+    expect(desc.subtexto).toContain("Aplicado 35.00 PEN");
+    expect(desc.subtexto).toContain("Medios: Efectivo, Pasarela");
+  });
+
+  it("cuenta el pedido como fallido y usa el importe aplicado como monto en riesgo", () => {
+    const model = analyzePosLogs([descartado("1")]);
+    expect(model.cards.ventasFallidas.count).toBe(1);
+    expect(model.cards.ventasFallidas.pagosDescartados).toBe(1);
+    // El riesgo es lo ya cobrado (35.00), no el total del pedido (53.47).
+    expect(model.cards.ventasFallidas.montoRiesgo).toBe("35.00");
+    expect(model.cardOids.ventas_fallidas.has("1")).toBe(true);
+  });
+
+  it("pasa a incidencia resuelta cuando el mismo pedido se vuelve a cobrar y emitir", () => {
+    const model = analyzePosLogs([
+      descartado("1"),
+      mkLog({
+        oid: "2",
+        nivel: "INFO",
+        clave: "SALE_EMISSION_SUCCEEDED",
+        fecha: "2026-11-26T12:05:00-05:00",
+        mensaje: "Sale emitted as document BS01-0042. Order 03902, PEN 53.47.",
+        value: JSON.stringify({
+          orderNumber: "03902",
+          amount: "53.47",
+          currency: "PEN",
+          documentNumber: "BS01-0042",
+        }),
+      }),
+    ]);
+    expect(model.cards.ventasFallidas.count).toBe(0);
+    expect(model.cards.ventasResueltas.count).toBe(1);
+    expect(model.cards.ventasFallidas.pagosDescartados).toBe(0);
   });
 });

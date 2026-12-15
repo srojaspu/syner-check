@@ -862,6 +862,12 @@ export interface PosEventoValor {
   pasarela: string | null;
   marca?: string | null;
   panEnmascarado: string | null;
+  /** Importe ya aplicado antes de descartar los pagos (API 1.1). */
+  importeAplicado?: string | null;
+  /** Medios de pago descartados, p. ej. `["CASH", "ELECTRONIC"]`. */
+  tiposPago?: string[];
+  /** Cantidad de pagos descartados; no se expone su contenido. */
+  pagosDescartados?: number | null;
   balanceId?: string | null;
   balanceNumber?: string | null;
   previousState?: string | null;

@@ -39,12 +39,16 @@ export function TerminalesIndicadores({
     onSelectCard(activeCard === id ? null : id);
   }
 
+  const descartados = cards.ventasFallidas.pagosDescartados;
+  const sufijoDescartados =
+    descartados > 0 ? ` · ${descartados} con pagos descartados` : "";
+
   const fallidasHint = parcial
     ? "monto no disponible (ventana > 7 días)"
     : cards.ventasFallidas.count > 0 && cards.ventasFallidas.montoRiesgo !== null
-      ? `S/ ${cards.ventasFallidas.montoRiesgo} en riesgo · ${cards.ventasFallidas.inconclusas} inconclusas`
+      ? `S/ ${cards.ventasFallidas.montoRiesgo} en riesgo · ${cards.ventasFallidas.inconclusas} inconclusas${sufijoDescartados}`
       : cards.ventasFallidas.count > 0
-        ? `${cards.ventasFallidas.inconclusas} inconclusas · ${cards.ventasFallidas.cobroSinEmision} sin comprobante`
+        ? `${cards.ventasFallidas.inconclusas} inconclusas · ${cards.ventasFallidas.cobroSinEmision} sin comprobante${sufijoDescartados}`
         : "Sin pedidos inconclusos";
 
   const cajaHint =

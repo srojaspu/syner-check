@@ -32,6 +32,9 @@ export function EventoDetalleSheet({
         orderNumber: evento.valor?.pedido ?? undefined,
         amount: evento.valor?.importe ?? undefined,
         chargedAmount: evento.valor?.importeCobrado ?? undefined,
+        paid: evento.valor?.importeAplicado ?? undefined,
+        paymentTypes: evento.valor?.tiposPago?.join(",") ?? undefined,
+        paymentsCount: evento.valor?.pagosDescartados ?? undefined,
         currency: evento.valor?.moneda ?? undefined,
         elapsedMs: evento.valor?.elapsedMs ?? undefined,
         docType: evento.valor?.tipoDocumento ?? undefined,
@@ -136,6 +139,18 @@ export function EventoDetalleSheet({
                     : "—"
                 }
               />
+              {evento.valor?.importeAplicado ? (
+                <Dato
+                  label="Importe aplicado antes de salir"
+                  value={`${evento.valor.importeAplicado} ${evento.moneda ?? ""}`.trim()}
+                />
+              ) : null}
+              {evento.valor?.pagosDescartados ? (
+                <Dato
+                  label="Pagos descartados"
+                  value={String(evento.valor.pagosDescartados)}
+                />
+              ) : null}
               <Dato label="Moneda" value={evento.moneda ?? "—"} />
               <Dato
                 label="Tipo de documento"
