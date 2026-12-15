@@ -15,7 +15,7 @@ Prefijo: `/api/observabilidad`. Todas las rutas son **GET** y **read-only**.
   "generado_en": "2026-12-14T11:40:00-05:00",
   "ventana": { "desde": "2026-12-08", "hasta": "2026-12-14", "tz": "America/Lima" },
   "datos": { },
-  "avisos": ["POS_Eventos: dato de hace 18 h (umbral 60 min · ETL OK)"]
+  "avisos": ["POS_Eventos: sin registros nuevos desde hace 18 h (límite 60 min); el ETL funciona correctamente."]
 }
 ```
 
@@ -441,10 +441,41 @@ Bandeja activa e **historial de episodios** con runbook embebido y MTTR.
 
 ## P1 · Fase 1.1
 
-| Ruta | Datos |
-|---|---|
-| `GET /api/observabilidad/libros` | PLE por tipo/estado + cargas SIRE no exitosas con antigüedad en días |
-| `GET /api/observabilidad/almacen` | Lotes por estado, calidad de fechas (`pre2000`, `lejanos`, `nulos`), logins por día |
+### 13. `GET /api/observabilidad/libros?desde=&hasta=`
+
+PLE por tipo/estado en la ventana + cargas SIRE no exitosas ordenadas por antigüedad.
+
+```json
+{
+  "ple": [
+    { "tipo": "VENTAS", "estado": "OK", "ejecuciones": 250, "seg_prom": 12, "ultimo": "2026-12-14T06:00:00-05:00" }
+  ],
+  "sire": [
+    {
+      "id_carga": 77, "tipo": "RVIE", "periodo": "202507", "estado": "Procesando",
+      "procesados": 100, "con_errores": 2, "fecha_carga": "2026-12-01T08:00:00-05:00",
+      "mensaje": "En proceso", "dias_estancada": 13, "estancada": true
+    }
+  ]
+}
+```
+
+### 14. `GET /api/observabilidad/almacen?desde=&hasta=`
+
+Lotes del último snapshot por estado y calidad de fechas + intentos de login por día (`pico` lo decide el servidor con el umbral de 15 fallos/día).
+
+```json
+{
+  "lotes": [
+    { "estado": "REGISTRADO", "lotes": 120, "venc_pre2000": 3, "venc_lejanos": 1, "venc_nulos": 2 }
+  ],
+  "lotes_dia": "2026-12-14",
+  "logins": [
+    { "dia": "2026-12-14", "intentos": 80, "fallos": 20, "pico": true }
+  ],
+  "nota": "La tabla de lotes no registra fecha de creación; la antigüedad exacta de un lote no está disponible."
+}
+```
 
 ---
 

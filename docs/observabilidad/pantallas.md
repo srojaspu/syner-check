@@ -38,7 +38,7 @@ Principio: **cada pantalla responde una pregunta operativa y conduce a una acci�
 
 | Regla | Implementación |
 |---|---|
-| Frescura + salud ETL visible | `BandaFrescura` siempre en la parte superior; muestra texto (`al día` / `atrasado` / `sin dato`) + `TooltipHint` con `etl_estado`, `etl_ultimo_ok` y `umbral_min` |
+| Actualización de datos + salud ETL visible | `BandaFrescura` siempre en la parte superior; muestra texto (`actualizado` / `desactualizado` / `sin datos`) + `TooltipHint` con `etl_estado`, `etl_ultimo_ok` y `umbral_min` |
 | Filtro de fechas | Un solo control compartido (`7d` / `30d` / `90d`); el servidor valida ≤ 93 días |
 | Carga | Skeleton con altura fija por tarjeta (sin salto de layout ni spinner global) |
 | Error parcial | Tarjeta con mensaje claro y botón **Reintentar**; el resto de la vista sigue operativa |

@@ -8,6 +8,7 @@ dist/
 app.zip
 .atl/
 .serena/
+node_modules/
 frontend/node_modules/
 app/static/frontend/
 opencode.json
