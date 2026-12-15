@@ -14,7 +14,9 @@ from src.domain.observabilidad import (
     FRESCURA_MART_STALE_MIN,
     delta_pct,
     delta_pp,
+    dias_desde,
     es_incidencia,
+    es_pico_login_fallido,
     es_ruido_conocido,
     estado_global,
     evaluar_frescura,
@@ -344,7 +346,8 @@ def _es_sondeo(ruta: str) -> bool:
 
 
 def _es_validacion(ruta: str) -> bool:
-    return "validar.php" in ruta.lower()
+    texto = ruta.lower()
+    return "validar.php" in texto or "validar-lote.php" in texto
 
 
 def uso_sunat(
@@ -536,35 +539,144 @@ def firmas_pos(
     }
 
 
+# --- Libros / SIRE (fase 1.1) -----------------------------------------------
+def libros(
+    reader: MetricReader,
+    desde: date,
+    hasta: date,
+    *,
+    ahora: datetime | None = None,
+) -> dict[str, Any]:
+    data = (
+        reader.libros(_iso_date(desde), _iso_date(hasta))
+        if hasattr(reader, "libros")
+        else {}
+    ) or {}
+    referencia = ahora or datetime.now(LIMA_TZ)
+    ple = [
+        {
+            "tipo": fila.get("tipo"),
+            "estado": fila.get("estado"),
+            "ejecuciones": _int(fila.get("ejecuciones")),
+            "seg_prom": _int_or_none(fila.get("seg_prom")),
+            "ultimo": fila.get("ultimo"),
+        }
+        for fila in data.get("ple") or []
+    ]
+    sire = []
+    for fila in data.get("sire") or []:
+        estado = _text(fila.get("estado"))
+        sire.append(
+            {
+                "id_carga": _int(fila.get("id_carga")),
+                "tipo": fila.get("tipo"),
+                "periodo": fila.get("periodo"),
+                "estado": estado or None,
+                "procesados": _int_or_none(fila.get("procesados")),
+                "con_errores": _int_or_none(fila.get("con_errores")),
+                "fecha_carga": fila.get("fecha_carga"),
+                "mensaje": fila.get("mensaje"),
+                "dias_estancada": dias_desde(fila.get("fecha_carga"), referencia),
+                "estancada": estado.strip().lower() == "procesando",
+            }
+        )
+    return {"ple": ple, "sire": sire}
+
+
+# --- Almacén (fase 1.1) ------------------------------------------------------
+def almacen(
+    reader: MetricReader, desde: date, hasta: date
+) -> dict[str, Any]:
+    data = (
+        reader.almacen(_iso_date(desde), _iso_date(hasta))
+        if hasattr(reader, "almacen")
+        else {}
+    ) or {}
+    lotes = [
+        {
+            "estado": fila.get("estado"),
+            "lotes": _int(fila.get("lotes")),
+            "venc_pre2000": _int(fila.get("venc_pre2000")),
+            "venc_lejanos": _int(fila.get("venc_lejanos")),
+            "venc_nulos": _int(fila.get("venc_nulos")),
+        }
+        for fila in data.get("lotes") or []
+    ]
+    logins = [
+        {
+            "dia": fila.get("dia"),
+            "intentos": _int(fila.get("intentos")),
+            "fallos": _int(fila.get("fallos")),
+            "pico": es_pico_login_fallido(_int(fila.get("fallos"))),
+        }
+        for fila in data.get("logins") or []
+    ]
+    return {
+        "lotes": lotes,
+        "lotes_dia": data.get("lotes_dia"),
+        "logins": logins,
+        "nota": (
+            "La tabla de lotes no registra fecha de creación; la antigüedad "
+            "exacta de un lote no está disponible."
+        ),
+    }
+
+
 # --- Alertas ----------------------------------------------------------------
+_PESO_SEVERIDAD = {
+    "critica": 0,
+    "alta": 1,
+    "media": 2,
+    "baja": 3,
+}
+
+
+def _normalizar_ruta_alerta(clave: Any, ruta_ui: Any) -> Any:
+    """Corrige rutas genéricas heredadas de seeds previos al despliegue P1."""
+    if str(clave or "").strip().lower() == "sire_estancada" and str(
+        ruta_ui or ""
+    ).strip() in ("", "#/observabilidad"):
+        return "#/observabilidad/libros"
+    return ruta_ui
+
+
 def listar_alertas(
     reader: MetricReader, *, estado: str, limit: int
 ) -> dict[str, Any]:
     data = reader.alertas(estado, limit=limit)
     mttr = data.get("resumen_mttr") or {}
+    items = [
+        {
+            "id": _int(fila.get("id")),
+            "clave": fila.get("clave"),
+            "proceso": fila.get("proceso"),
+            "severidad": fila.get("severidad"),
+            "valor_actual": fila.get("valor_actual"),
+            "umbral": fila.get("umbral_texto"),
+            "mensaje": fila.get("mensaje"),
+            "accion_sugerida": fila.get("accion_sugerida"),
+            "ruta_ui": _normalizar_ruta_alerta(
+                fila.get("clave"), fila.get("ruta_ui")
+            ),
+            "primera": fila.get("primera"),
+            "ultima": fila.get("ultima"),
+            "resuelta_en": fila.get("resuelta_en"),
+            "mttr_min": _int_or_none(fila.get("mttr_min")),
+            "veces": _int(fila.get("veces")),
+            "estado": fila.get("estado"),
+        }
+        for fila in data.get("items") or []
+    ]
+    if estado == "abierta":
+        items.sort(
+            key=lambda item: _PESO_SEVERIDAD.get(
+                str(item.get("severidad") or "").lower(), 9
+            )
+        )
     return {
         "resumen_mttr": {
             "episodios_resueltos": _int(mttr.get("episodios_resueltos")),
             "mttr_prom_min": _int_or_none(mttr.get("mttr_prom_min")),
         },
-        "items": [
-            {
-                "id": _int(fila.get("id")),
-                "clave": fila.get("clave"),
-                "proceso": fila.get("proceso"),
-                "severidad": fila.get("severidad"),
-                "valor_actual": fila.get("valor_actual"),
-                "umbral": fila.get("umbral_texto"),
-                "mensaje": fila.get("mensaje"),
-                "accion_sugerida": fila.get("accion_sugerida"),
-                "ruta_ui": fila.get("ruta_ui"),
-                "primera": fila.get("primera"),
-                "ultima": fila.get("ultima"),
-                "resuelta_en": fila.get("resuelta_en"),
-                "mttr_min": _int_or_none(fila.get("mttr_min")),
-                "veces": _int(fila.get("veces")),
-                "estado": fila.get("estado"),
-            }
-            for fila in data.get("items") or []
-        ],
+        "items": items,
     }

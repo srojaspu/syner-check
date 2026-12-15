@@ -297,3 +297,74 @@ def test_frescura_lee_actualizado_para_vigilar_el_mart():
     sql, params = cn.executed[0]
     assert "obs.vw_frescura" in sql and "actualizado" in sql
     assert params == ()
+
+
+def test_libros_consulta_ple_en_ventana_y_sire_no_exitosas():
+    cn = FakeConnection(
+        responses=[
+            (
+                [
+                    ("tipo",),
+                    ("estado",),
+                    ("ejecuciones",),
+                    ("seg_prom",),
+                    ("ultimo",),
+                ],
+                [("VENTAS", "OK", 250, 12, "2026-12-14T06:00:00-05:00")],
+            ),
+            (
+                [
+                    ("id_carga",),
+                    ("tipo",),
+                    ("periodo",),
+                    ("estado",),
+                    ("procesados",),
+                    ("con_errores",),
+                    ("fecha_carga",),
+                    ("mensaje",),
+                ],
+                [(77, "RVIE", "202507", "Procesando", 100, 2, None, "En proceso")],
+            ),
+        ]
+    )
+    data = _adapter(cn).libros("2026-12-08", "2026-12-14")
+    assert data["ple"][0]["tipo"] == "VENTAS"
+    assert data["sire"][0]["id_carga"] == 77
+    sql_ple, params_ple = cn.executed[0]
+    assert "obs.libro_ple" in sql_ple and "CAST(? AS date)" in sql_ple
+    assert params_ple == ("2026-12-08", "2026-12-14")
+    sql_sire, params_sire = cn.executed[1]
+    assert "obs.sire_carga" in sql_sire and "Éxito" in sql_sire
+    assert params_sire == ()
+
+
+def test_almacen_lee_ultimo_snapshot_de_lotes_y_logins_en_ventana():
+    cn = FakeConnection(
+        responses=[
+            (
+                [
+                    ("dia",),
+                    ("estado",),
+                    ("lotes",),
+                    ("venc_pre2000",),
+                    ("venc_lejanos",),
+                    ("venc_nulos",),
+                ],
+                [(date(2026, 12, 14), "REGISTRADO", 120, 3, 1, 2)],
+            ),
+            (
+                [("dia",), ("intentos",), ("fallos",)],
+                [(date(2026, 12, 14), 80, 20)],
+            ),
+        ]
+    )
+    data = _adapter(cn).almacen("2026-12-08", "2026-12-14")
+    assert data["lotes_dia"] == "2026-12-14"
+    assert data["lotes"][0]["lotes"] == 120
+    assert data["logins"][0]["fallos"] == 20
+    sql_lotes, params_lotes = cn.executed[0]
+    assert "MAX(dia)" in sql_lotes and "obs.almacen_lote_dia" in sql_lotes
+    assert params_lotes == ()
+    sql_logins, params_logins = cn.executed[1]
+    assert "obs.acceso_login_dia" in sql_logins
+    assert params_logins == ("2026-12-08", "2026-12-14")

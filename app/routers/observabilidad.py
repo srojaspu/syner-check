@@ -157,6 +157,26 @@ async def pos_firmas(
     )
 
 
+@router.get("/libros")
+async def libros(
+    request: Request,
+    desde: str | None = Query(None, min_length=10, max_length=10),
+    hasta: str | None = Query(None, min_length=10, max_length=10),
+):
+    _protected(request)
+    return await _call(wiring.libros, desde=desde, hasta=hasta)
+
+
+@router.get("/almacen")
+async def almacen(
+    request: Request,
+    desde: str | None = Query(None, min_length=10, max_length=10),
+    hasta: str | None = Query(None, min_length=10, max_length=10),
+):
+    _protected(request)
+    return await _call(wiring.almacen, desde=desde, hasta=hasta)
+
+
 @router.get("/alertas")
 async def alertas(
     request: Request,

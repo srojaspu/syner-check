@@ -29,6 +29,9 @@ MAX_LIMIT = 200
 # margen, la frescura almacenada ya no es confiable.
 FRESCURA_MART_STALE_MIN = 15
 
+# Pico de intentos de login fallidos por día (Almacén, fase 1.1).
+ALMACEN_LOGIN_FALLOS_PICO_DIA = 15
+
 # Firmas estructuralmente ruidosas conocidas de SynerLogPU. Se marcan en la
 # UI para no priorizar trabajo humano sobre ellas.
 RUIDOS_CONOCIDOS = (
@@ -208,6 +211,19 @@ def minutos_desde(marca: Any, ahora: datetime) -> int | None:
     if ahora.tzinfo is None:
         ahora = ahora.replace(tzinfo=LIMA_TZ)
     return max(0, int((ahora - momento).total_seconds() // 60))
+
+
+def dias_desde(marca: Any, ahora: datetime) -> int | None:
+    """Días completos transcurridos entre ``marca`` y ``ahora``."""
+    minutos = minutos_desde(marca, ahora)
+    if minutos is None:
+        return None
+    return minutos // 1440
+
+
+def es_pico_login_fallido(fallos: int) -> bool:
+    """Marca los días con intentos fallidos de acceso por encima del umbral."""
+    return fallos > ALMACEN_LOGIN_FALLOS_PICO_DIA
 
 
 def evaluar_frescura(

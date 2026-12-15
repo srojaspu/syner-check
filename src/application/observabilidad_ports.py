@@ -77,3 +77,11 @@ class MetricReader(Protocol):
     def alertas(self, estado: str, *, limit: int) -> dict[str, Any]:
         """Episodios de alerta + resumen de MTTR."""
         ...
+
+    def libros(self, desde: str, hasta: str) -> dict[str, Any]:
+        """PLE por tipo/estado en la ventana + cargas SIRE no exitosas."""
+        ...
+
+    def almacen(self, desde: str, hasta: str) -> dict[str, Any]:
+        """Lotes del último snapshot + intentos de login por día."""
+        ...

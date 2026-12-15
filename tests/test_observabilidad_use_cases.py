@@ -289,6 +289,52 @@ class FakeReader:
                 }
             ],
         }
+        self.libros_data = {
+            "ple": [
+                {
+                    "tipo": "VENTAS",
+                    "estado": "OK",
+                    "ejecuciones": 250,
+                    "seg_prom": 12,
+                    "ultimo": "2026-12-14T06:00:00-05:00",
+                },
+                {
+                    "tipo": "COMPRAS",
+                    "estado": "ERROR",
+                    "ejecuciones": 20,
+                    "seg_prom": None,
+                    "ultimo": "2026-12-13T06:00:00-05:00",
+                },
+            ],
+            "sire": [
+                {
+                    "id_carga": 77,
+                    "tipo": "RVIE",
+                    "periodo": "202507",
+                    "estado": "Procesando",
+                    "procesados": 100,
+                    "con_errores": 2,
+                    "fecha_carga": "2026-12-01T08:00:00-05:00",
+                    "mensaje": "En proceso",
+                }
+            ],
+        }
+        self.almacen_data = {
+            "lotes": [
+                {
+                    "estado": "REGISTRADO",
+                    "lotes": 120,
+                    "venc_pre2000": 3,
+                    "venc_lejanos": 1,
+                    "venc_nulos": 2,
+                }
+            ],
+            "lotes_dia": "2026-12-14",
+            "logins": [
+                {"dia": "2026-12-13", "intentos": 40, "fallos": 3},
+                {"dia": "2026-12-14", "intentos": 80, "fallos": 20},
+            ],
+        }
 
     def etl_version(self) -> int:
         return 1842
@@ -335,6 +381,14 @@ class FakeReader:
     def alertas(self, estado, *, limit):
         self.calls.append(("alertas", estado, limit))
         return self.alertas_data
+
+    def libros(self, desde, hasta):
+        self.calls.append(("libros", desde, hasta))
+        return self.libros_data
+
+    def almacen(self, desde, hasta):
+        self.calls.append(("almacen", desde, hasta))
+        return self.almacen_data
 
 
 def test_resumen_arma_semaforo_y_deltas():
@@ -480,3 +534,106 @@ def test_alertas_mapea_runbook_y_mttr():
     assert item["umbral"] == "> 200 pendientes o > 7 días"
     assert item["accion_sugerida"] == "Verificar tendencia diaria."
     assert item["mttr_min"] is None
+
+
+def test_libros_mapea_ple_sire_y_antiguedad():
+    datos = casos.libros(
+        FakeReader(),
+        date(2026, 12, 8),
+        date(2026, 12, 14),
+        ahora=datetime(2026, 12, 14, 12, 0, tzinfo=LIMA_TZ),
+    )
+    assert datos["ple"][0]["ejecuciones"] == 250
+    assert datos["ple"][1]["estado"] == "ERROR"
+    carga = datos["sire"][0]
+    assert carga["id_carga"] == 77
+    assert carga["estancada"] is True
+    assert carga["dias_estancada"] == 13
+
+
+def test_almacen_marca_pico_de_logins_fallidos():
+    datos = casos.almacen(
+        FakeReader(), date(2026, 12, 8), date(2026, 12, 14)
+    )
+    assert datos["lotes"][0]["venc_pre2000"] == 3
+    assert datos["lotes_dia"] == "2026-12-14"
+    assert [fila["pico"] for fila in datos["logins"]] == [False, True]
+    assert "antigüedad exacta" in datos["nota"]
+
+
+def test_uso_sunat_reconoce_validar_lote_en_razon_sondeo():
+    reader = FakeReader()
+    reader.uso_data = [
+        {
+            "ruta": "/api/v1/trabajos/estado.php",
+            "metodo": "GET",
+            "codigo": 200,
+            "llamadas": 1698,
+            "ms_suma": 20376,
+            "con_ms": 1698,
+        },
+        {
+            "ruta": "/api/v1/trabajos/estado.php",
+            "metodo": "GET",
+            "codigo": 429,
+            "llamadas": 259,
+            "ms_suma": 2331,
+            "con_ms": 259,
+        },
+        {
+            "ruta": "/api/v1/comprobantes/validar-lote.php",
+            "metodo": "POST",
+            "codigo": 202,
+            "llamadas": 41,
+            "ms_suma": 2542,
+            "con_ms": 41,
+        },
+    ]
+    datos = casos.uso_sunat(reader, date(2026, 12, 9), date(2026, 12, 15))
+    assert datos["razon_sondeo_validacion"] == 47.7
+
+
+def test_alertas_abiertas_ordena_por_severidad_y_normaliza_ruta_sire():
+    reader = FakeReader()
+    reader.alertas_data["items"] = [
+        {
+            "id": 1,
+            "clave": "pos_backlog",
+            "proceso": "POS",
+            "severidad": "media",
+            "valor_actual": "4455",
+            "umbral_texto": "> 200",
+            "mensaje": "POS",
+            "accion_sugerida": "Revisar POS.",
+            "ruta_ui": "#/observabilidad/pos",
+            "primera": "2026-12-14T17:16:00-05:00",
+            "ultima": "2026-12-15T10:35:00-05:00",
+            "resuelta_en": None,
+            "mttr_min": None,
+            "veces": 6,
+            "estado": "abierta",
+        },
+        {
+            "id": 2,
+            "clave": "sire_estancada",
+            "proceso": "Libros",
+            "severidad": "alta",
+            "valor_actual": "6 cargas",
+            "umbral_texto": "> 24 h",
+            "mensaje": "SIRE",
+            "accion_sugerida": "Validar con contabilidad.",
+            "ruta_ui": "#/observabilidad",
+            "primera": "2026-12-14T17:16:00-05:00",
+            "ultima": "2026-12-15T10:35:00-05:00",
+            "resuelta_en": None,
+            "mttr_min": None,
+            "veces": 6,
+            "estado": "abierta",
+        },
+    ]
+    datos = casos.listar_alertas(reader, estado="abierta", limit=20)
+    assert [i["clave"] for i in datos["items"]] == [
+        "sire_estancada",
+        "pos_backlog",
+    ]
+    assert datos["items"][0]["ruta_ui"] == "#/observabilidad/libros"

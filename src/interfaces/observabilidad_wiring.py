@@ -135,22 +135,34 @@ def _version(reader: MetricReader, cache: TTLCache) -> int:
     )
 
 
+def _duracion_legible(minutos: int) -> str:
+    """Duración humana: 45 min, 1 h 17 min, 2 d 23 h."""
+    if minutos < 60:
+        return f"{minutos} min"
+    if minutos < 1440:
+        horas, resto = divmod(minutos, 60)
+        return f"{horas} h" if resto == 0 else f"{horas} h {resto} min"
+    dias, resto_h = divmod(minutos, 1440)
+    horas = resto_h // 60
+    return f"{dias} d" if horas == 0 else f"{dias} d {horas} h"
+
+
 def _aviso_frescura(fila: dict[str, Any]) -> str:
+    fuente = fila.get("fuente") or "Fuente"
     lag = fila.get("lag_min")
     umbral = fila.get("umbral_min")
-    if isinstance(lag, int):
-        if lag >= 120:
-            edad = f"{round(lag / 60)} h"
-        else:
-            edad = f"{lag} min"
-    else:
-        edad = "sin dato"
-    etl = fila.get("etl_estado") or "N/D"
-    sufijo = "ETL ERROR" if fila.get("motivo") == "etl_error" else f"ETL {etl}"
-    mart_lag = fila.get("mart_lag_min")
-    if fila.get("mart_estancado") and isinstance(mart_lag, int):
-        sufijo = f"{sufijo}, mart sin refrescar hace {mart_lag} min"
-    return f"{fila.get('fuente')}: dato de hace {edad} (umbral {umbral} min · {sufijo})"
+    if not isinstance(lag, int):
+        return f"{fuente}: sin datos registrados (límite {umbral} min)."
+    edad = _duracion_legible(lag)
+    if fila.get("motivo") == "origen_sin_actividad":
+        return (
+            f"{fuente}: sin registros nuevos desde hace {edad} "
+            f"(límite {umbral} min); el ETL funciona correctamente."
+        )
+    return (
+        f"{fuente}: el ETL falló; el último dato disponible es de hace {edad} "
+        f"(límite {umbral} min)."
+    )
 
 
 def _cache_frescura(version: int) -> str:
@@ -171,12 +183,35 @@ def _avisos(
         _ttl(),
     )
     fuentes = (datos or {}).get("fuentes") or []
-    return [
-        _aviso_frescura(fila)
+    avisos: list[str] = []
+    estancadas = [
+        fila
         for fila in fuentes
-        if fila.get("estado") == "atrasado"
-        or (fila.get("etl_estado") or "").upper() == "ERROR"
+        if fila.get("mart_estancado") and isinstance(fila.get("mart_lag_min"), int)
     ]
+    if estancadas:
+        mart_lag = max(int(fila["mart_lag_min"]) for fila in estancadas)
+        etl_error = any(
+            (fila.get("etl_estado") or "").upper() == "ERROR" for fila in fuentes
+        )
+        estado_etl = (
+            "el ETL reporta error" if etl_error else "el ETL no registra una ejecución OK reciente"
+        )
+        avisos.append(
+            "Los datos de observabilidad no se actualizan desde hace "
+            f"{_duracion_legible(mart_lag)} ({estado_etl}). "
+            "La información mostrada puede estar desactualizada."
+        )
+        # Con el mart detenido, todas las fuentes parecen atrasadas por el
+        # mismo motivo: un solo aviso global evita repetir la misma frase.
+        return avisos
+
+    for fila in fuentes:
+        estado_atrasado = fila.get("estado") == "atrasado"
+        etl_error = (fila.get("etl_estado") or "").upper() == "ERROR"
+        if estado_atrasado or etl_error:
+            avisos.append(_aviso_frescura(fila))
+    return avisos
 
 
 def _envolver(
@@ -360,6 +395,24 @@ def pos_firmas(
         ventana,
         lambda reader: casos.firmas_pos(reader, inicio, fin, limit=limite),
         cache_params={**ventana, "limit": limite},
+    )
+
+
+def libros(desde: str | None, hasta: str | None) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    return _envolver(
+        "libros",
+        ventana,
+        lambda reader: casos.libros(reader, inicio, fin),
+    )
+
+
+def almacen(desde: str | None, hasta: str | None) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    return _envolver(
+        "almacen",
+        ventana,
+        lambda reader: casos.almacen(reader, inicio, fin),
     )
 
 

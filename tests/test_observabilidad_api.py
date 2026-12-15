@@ -45,6 +45,8 @@ def test_endpoints_exigen_sesion() -> None:
         "/api/observabilidad/pos/envios",
         "/api/observabilidad/pos/firmas",
         "/api/observabilidad/alertas",
+        "/api/observabilidad/libros",
+        "/api/observabilidad/almacen",
     ):
         response = anonimo.get(path)
         assert response.status_code == 401, path
@@ -71,8 +73,10 @@ def test_resumen_envuelve_contrato_y_avisos(sesion, monkeypatch) -> None:
     assert body["datos"]["fe"]["importe_riesgo"] == 354861.72
     assert body["datos"]["pos"]["delta_pendientes_7d"] == 13
     assert len(body["avisos"]) == 1
-    assert body["avisos"][0].startswith("POS_Eventos: dato de hace 16 h")
-    assert "ETL OK" in body["avisos"][0]
+    assert body["avisos"][0].startswith(
+        "POS_Eventos: sin registros nuevos desde hace 16 h"
+    )
+    assert "el ETL funciona correctamente" in body["avisos"][0]
 
 
 def test_frescura_recalcula_estado_y_no_duplica_avisos(sesion, monkeypatch) -> None:
@@ -95,9 +99,14 @@ def test_resumen_avisa_cuando_el_mart_dejo_de_refrescarse(sesion, monkeypatch) -
 
     response = sesion.get("/api/observabilidad/resumen")
     assert response.status_code == 200
-    aviso = response.json()["avisos"][0]
-    assert "ETL ERROR" in aviso
-    assert "mart sin refrescar hace" in aviso
+    avisos = response.json()["avisos"]
+    # Todas las fuentes comparten el mismo mart detenido: un aviso global,
+    # no una línea repetida por fuente.
+    assert len(avisos) == 1
+    assert avisos[0].startswith(
+        "Los datos de observabilidad no se actualizan desde hace 1 h"
+    )
+    assert "ETL" in avisos[0]
 
 
 def test_fe_serie_mete_ventana_y_comparativa(sesion, monkeypatch) -> None:
@@ -182,6 +191,33 @@ def test_alertas_valida_estado(sesion, monkeypatch) -> None:
     bad = sesion.get(
         "/api/observabilidad/alertas",
         params={"estado": "silenciada"},
+    )
+    assert bad.status_code == 400
+
+
+def test_libros_y_almacen_envuelven_contrato(sesion, monkeypatch) -> None:
+    _patch(monkeypatch, FakeReader())
+
+    libros = sesion.get(
+        "/api/observabilidad/libros",
+        params={"desde": "2026-12-08", "hasta": "2026-12-14"},
+    )
+    assert libros.status_code == 200
+    assert libros.json()["datos"]["ple"][0]["tipo"] == "VENTAS"
+    assert libros.json()["datos"]["sire"][0]["estancada"] is True
+    assert libros.json()["ventana"]["desde"] == "2026-12-08"
+
+    almacen = sesion.get(
+        "/api/observabilidad/almacen",
+        params={"desde": "2026-12-08", "hasta": "2026-12-14"},
+    )
+    assert almacen.status_code == 200
+    assert almacen.json()["datos"]["lotes"][0]["lotes"] == 120
+    assert almacen.json()["datos"]["logins"][1]["pico"] is True
+
+    bad = sesion.get(
+        "/api/observabilidad/libros",
+        params={"desde": "2026-12-14", "hasta": "2026-12-08"},
     )
     assert bad.status_code == 400
 

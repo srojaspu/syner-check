@@ -446,6 +446,57 @@ class ObservabilidadSqlAdapter:
         )
         return {"items": items, "total_eventos": int(total or 0)}
 
+    # --- Libros / SIRE (fase 1.1) --------------------------------------------
+    def libros(self, desde: str, hasta: str) -> dict[str, Any]:
+        ple = self._fetch(
+            """
+            SELECT tipo,
+                   estado,
+                   COUNT_BIG(*) AS ejecuciones,
+                   CAST(AVG(CAST(duracion_s AS float)) AS int) AS seg_prom,
+                   MAX(inicio) AS ultimo
+            FROM obs.libro_ple
+            WHERE inicio >= CAST(? AS date)
+              AND inicio < DATEADD(DAY, 1, CAST(? AS date))
+            GROUP BY tipo, estado
+            ORDER BY tipo, estado
+            """,
+            (desde, hasta),
+        )
+        sire = self._fetch(
+            """
+            SELECT id_carga, tipo, periodo, estado, procesados, con_errores,
+                   fecha_carga, mensaje
+            FROM obs.sire_carga
+            WHERE estado <> N'Éxito'
+            ORDER BY CASE WHEN fecha_carga IS NULL THEN 1 ELSE 0 END,
+                     fecha_carga ASC, id_carga ASC
+            """
+        )
+        return {"ple": ple, "sire": sire}
+
+    # --- Almacén (fase 1.1) ---------------------------------------------------
+    def almacen(self, desde: str, hasta: str) -> dict[str, Any]:
+        lotes = self._fetch(
+            """
+            SELECT dia, estado, lotes, venc_pre2000, venc_lejanos, venc_nulos
+            FROM obs.almacen_lote_dia
+            WHERE dia = (SELECT MAX(dia) FROM obs.almacen_lote_dia)
+            ORDER BY estado
+            """
+        )
+        logins = self._fetch(
+            """
+            SELECT dia, intentos, fallos
+            FROM obs.acceso_login_dia
+            WHERE dia BETWEEN ? AND ?
+            ORDER BY dia
+            """,
+            (desde, hasta),
+        )
+        lotes_dia = lotes[0].get("dia") if lotes else None
+        return {"lotes": lotes, "lotes_dia": lotes_dia, "logins": logins}
+
     # --- Alertas -------------------------------------------------------------
     def alertas(self, estado: str, *, limit: int) -> dict[str, Any]:
         if estado == "abierta":
