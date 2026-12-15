@@ -68,6 +68,12 @@ class MetricReader(Protocol):
         """No enviados por sucursal y su serie diaria."""
         ...
 
+    def envios_pos_detalle(
+        self, desde: str, hasta: str, sucursal: str
+    ) -> list[dict[str, Any]]:
+        """Detalle de comprobantes pendientes (SerieNumero, importe, fecha) por sucursal."""
+        ...
+
     def firmas_pos(
         self, desde: str, hasta: str, *, limit: int
     ) -> dict[str, Any]:

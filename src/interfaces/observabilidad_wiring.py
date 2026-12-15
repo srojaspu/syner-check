@@ -385,6 +385,62 @@ def pos_envios(desde: str | None, hasta: str | None) -> dict[str, Any]:
     )
 
 
+def pos_envios_detalle(
+    desde: str | None, hasta: str | None, sucursal: str
+) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    if not sucursal or not sucursal.strip():
+        raise HTTPException(400, "Sucursal es requerida.")
+    sucursal_norm = sucursal.strip()[:10]
+    reader, cache = _deps()
+    if reader is None:
+        raise HTTPException(503, "Observabilidad no configurada.")
+    started = time.perf_counter()
+    try:
+        version = _version(reader, cache)
+        key = (
+            f"obs:pos.envios_detalle:{version}:"
+            f"{json.dumps({**ventana, 'sucursal': sucursal_norm}, sort_keys=True, default=str)}"
+        )
+        cache_hit = cache.get(key) is not None
+        datos = cache.get_or_load(
+            key,
+            lambda: casos.envios_pos_detalle(reader, inicio, fin, sucursal_norm),
+            _ttl(),
+        )
+    except InvalidRangeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except UpstreamError as exc:
+        logger.warning(
+            "obs.upstream_error endpoint=pos.envios_detalle code=%s err=%s cause=%s",
+            exc.code,
+            exc,
+            exc.__cause__,
+        )
+        raise HTTPException(
+            503, exc.public_message or "Mart no disponible."
+        ) from exc
+
+    mart_ms = round((time.perf_counter() - started) * 1000)
+    logger.info(
+        "obs.query endpoint=pos.envios_detalle cache_hit=%s mart_ms=%d etl_version=%d sucursal=%s docs=%d",
+        cache_hit,
+        mart_ms,
+        version,
+        sucursal_norm,
+        len(datos),
+    )
+    return {
+        "request_id": request_id_var.get(),
+        "etl_version": version,
+        "generado_en": _ahora().isoformat(timespec="seconds"),
+        "ventana": ventana,
+        "sucursal": sucursal_norm,
+        "datos": datos,
+        "avisos": [],
+    }
+
+
 def pos_firmas(
     desde: str | None, hasta: str | None, *, limit: Any = None
 ) -> dict[str, Any]:

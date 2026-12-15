@@ -421,6 +421,31 @@ class ObservabilidadSqlAdapter:
         )
         return {"por_sucursal": por_sucursal, "serie_diaria": serie}
 
+    def envios_pos_detalle(
+        self, desde: str, hasta: str, sucursal: str
+    ) -> list[dict[str, Any]]:
+        """Detalle de comprobantes pendientes por sucursal y rango.
+
+        Consulta la tabla origen en el servidor vinculado y devuelve los
+        documentos individuales (SerieNumero, CrossTotal, FechaDocumento)
+        para que el usuario pueda identificar el movimiento y corregirlo.
+        """
+        return self._fetch(
+            """
+            SELECT CAST(FechaDocumento AS date) AS dia,
+                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 'ND'), 10) AS sucursal,
+                   SerieNumero,
+                   CAST(ISNULL(CrossTotal, 0) AS decimal(18,2)) AS importe
+            FROM [172.0.2.162].[PU_SynerPOS].[dbo].[MovSynerPos]
+            WHERE EnviadoIntelisis = '0'
+              AND FechaDocumento >= ?
+              AND FechaDocumento <  DATEADD(DAY, 1, ?)
+              AND LEFT(ISNULL(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 'ND'), 10) = ?
+            ORDER BY FechaDocumento DESC, SerieNumero
+            """,
+            (desde, hasta, sucursal),
+        )
+
     def firmas_pos(
         self, desde: str, hasta: str, *, limit: int
     ) -> dict[str, Any]:

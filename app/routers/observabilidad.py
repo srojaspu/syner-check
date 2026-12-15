@@ -141,6 +141,19 @@ async def pos_envios(
     return await _call(wiring.pos_envios, desde=desde, hasta=hasta)
 
 
+@router.get("/pos/envios/{sucursal}/detalle")
+async def pos_envios_detalle(
+    request: Request,
+    sucursal: str,
+    desde: str | None = Query(None, min_length=10, max_length=10),
+    hasta: str | None = Query(None, min_length=10, max_length=10),
+):
+    _protected(request)
+    return await _call(
+        wiring.pos_envios_detalle, desde=desde, hasta=hasta, sucursal=sucursal
+    )
+
+
 @router.get("/pos/firmas")
 async def pos_firmas(
     request: Request,

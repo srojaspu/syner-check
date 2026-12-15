@@ -7,8 +7,10 @@ import { exportarExcelHojas } from "../../api/excel";
 import {
   getObservabilidadPosBacklog,
   getObservabilidadPosEnvios,
+  getObservabilidadPosEnviosDetalle,
   getObservabilidadPosFirmas,
 } from "../../api/observabilidad";
+import type { PosEnvioDetalleItem } from "../../api/observabilidad";
 import { useObservabilidadRecurso } from "../../hooks/useObservabilidadRecurso";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,6 +21,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import {
   Table,
   TableBody,
@@ -51,7 +60,26 @@ export function VistaPos({
 }) {
   const [dias, setDias] = useState<DiasRango>(7);
   const [ocultarRuido, setOcultarRuido] = useState(false);
+  const [detalleSucursal, setDetalleSucursal] = useState<string | null>(null);
+  const [detalleAbierto, setDetalleAbierto] = useState(false);
+  const [detalleCargando, setDetalleCargando] = useState(false);
+  const [detalleDatos, setDetalleDatos] = useState<PosEnvioDetalleItem[]>([]);
   const rango = useMemo(() => rangoDeDias(dias), [dias]);
+
+  async function abrirDetalle(sucursal: string) {
+    setDetalleSucursal(sucursal);
+    setDetalleCargando(true);
+    try {
+      const res = await getObservabilidadPosEnviosDetalle(sucursal, rango);
+      setDetalleDatos(res.datos?.datos ?? []);
+    } catch {
+      toast.error("No se pudo cargar el detalle de la sucursal.");
+      setDetalleDatos([]);
+    } finally {
+      setDetalleCargando(false);
+    }
+    setDetalleAbierto(true);
+  }
   const enlaceTerminales = useMemo(
     () => hrefTerminales(rango.desde, rango.hasta),
     [rango.desde, rango.hasta],
@@ -325,7 +353,11 @@ export function VistaPos({
                   </TableHeader>
                   <TableBody>
                     {datosEnvios.por_sucursal.map((fila) => (
-                      <TableRow key={fila.sucursal}>
+                      <TableRow
+                        key={fila.sucursal}
+                        className="cursor-pointer hover:bg-muted/50 transition-colors"
+                        onClick={() => abrirDetalle(fila.sucursal)}
+                      >
                         <TableCell className="font-medium">
                           Sucursal {fila.sucursal}
                         </TableCell>
@@ -502,6 +534,79 @@ export function VistaPos({
           </CardContent>
         </Card>
       ) : null}
+
+      <Sheet
+        open={detalleAbierto}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setDetalleSucursal(null);
+            setDetalleDatos([]);
+          }
+          setDetalleAbierto(nextOpen);
+        }}
+      >
+        <SheetContent side="right" className="w-full sm:max-w-2xl">
+          <SheetHeader>
+            <SheetTitle>
+              Comprobantes pendientes — Sucursal {detalleSucursal ?? ""}
+            </SheetTitle>
+            <SheetDescription>
+              {detalleDatos.length} comprobante{detalleDatos.length !== 1 ? "s" : ""} pendiente{detalleDatos.length !== 1 ? "s" : ""} de envío a Intelisis
+            </SheetDescription>
+          </SheetHeader>
+          {detalleCargando ? (
+            <div className="flex items-center justify-center py-10">
+              <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary" />
+            </div>
+          ) : detalleDatos.length === 0 ? (
+            <div className="flex items-center justify-center py-10 text-muted-foreground">
+              Sin comprobantes pendientes para esta sucursal.
+            </div>
+          ) : (
+            <div className="max-h-[60vh] overflow-y-auto">
+              <Table>
+                <TableCaption className="sr-only">
+                  Detalle de comprobantes POS pendientes de envío a Intelisis
+                </TableCaption>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">Fecha</TableHead>
+                    <TableHead scope="col">N° Documento (SerieNumero)</TableHead>
+                    <TableHead scope="col" className="text-right">
+                      Monto S/
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {detalleDatos.map((fila, i) => (
+                    <TableRow key={`${fila.serie_numero}-${i}`}>
+                      <TableCell className="tabular-nums">
+                        {fila.dia ? fmtFechaCorta(fila.dia) : "—"}
+                      </TableCell>
+                      <TableCell className="font-mono text-sm">
+                        {fila.serie_numero}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {fila.importe !== null ? formatMoney(fila.importe, "PEN") : "—"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <div className="mt-4 flex items-center justify-end gap-2 text-xs text-muted-foreground">
+                <span>Total: {detalleDatos.length} comprobantes</span>
+                <span>
+                  Importe total:{" "}
+                  {formatMoney(
+                    detalleDatos.reduce((sum, d) => sum + (d.importe ?? 0), 0),
+                    "PEN",
+                  )}
+                </span>
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

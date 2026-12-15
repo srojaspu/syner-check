@@ -511,6 +511,24 @@ def envios_pos(
     }
 
 
+def envios_pos_detalle(
+    reader: MetricReader, desde: date, hasta: date, sucursal: str
+) -> list[dict[str, Any]]:
+    """Detalle de comprobantes pendientes por sucursal y rango."""
+    raw = reader.envios_pos_detalle(
+        _iso_date(desde), _iso_date(hasta), sucursal
+    )
+    return [
+        {
+            "dia": fila.get("dia"),
+            "sucursal": _text(fila.get("sucursal"), "ND"),
+            "serie_numero": _text(fila.get("SerieNumero"), ""),
+            "importe": _money(fila.get("importe")),
+        }
+        for fila in raw
+    ]
+
+
 def firmas_pos(
     reader: MetricReader, desde: date, hasta: date, *, limit: int
 ) -> dict[str, Any]:

@@ -290,6 +290,18 @@ export interface PosEnviosDatos {
   serie_diaria: PosEnvioDia[];
 }
 
+export interface PosEnvioDetalleItem {
+  dia: string | null;
+  sucursal: string | null;
+  serie_numero: string;
+  importe: number | null;
+}
+
+export interface PosEnviosDetalleDatos {
+  sucursal: string;
+  datos: PosEnvioDetalleItem[];
+}
+
 export interface PosFirmaItem {
   firma: string | null;
   tipo: string | null;
@@ -464,6 +476,17 @@ export function getObservabilidadPosEnvios(
 ): Promise<Envoltura<PosEnviosDatos>> {
   return api<Envoltura<PosEnviosDatos>>(
     `/api/observabilidad/pos/envios${query({ ...params })}`,
+    { signal },
+  );
+}
+
+export function getObservabilidadPosEnviosDetalle(
+  sucursal: string,
+  params: RangoParams = {},
+  signal?: AbortSignal,
+): Promise<Envoltura<PosEnviosDetalleDatos>> {
+  return api<Envoltura<PosEnviosDetalleDatos>>(
+    `/api/observabilidad/pos/envios/${encodeURIComponent(sucursal)}/detalle${query({ ...params })}`,
     { signal },
   );
 }
