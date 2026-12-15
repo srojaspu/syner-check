@@ -148,3 +148,22 @@ export async function exportIntelisisUfeExcel(
   XLSX.utils.book_append_sheet(book, sheet, "Intelisis UFE");
   XLSX.writeFile(book, `syner-check-ufe-${toISODate(new Date())}.xlsx`);
 }
+
+export interface HojaExcel {
+  nombre: string;
+  filas: Record<string, unknown>[];
+}
+
+/** Exporta una o varias hojas genéricas (tablas de Observabilidad). */
+export async function exportarExcelHojas(
+  hojas: HojaExcel[],
+  nombreArchivo: string,
+): Promise<void> {
+  const XLSX = await import("xlsx/dist/xlsx.mini.min.js");
+  const book = XLSX.utils.book_new();
+  for (const hoja of hojas) {
+    const sheet = XLSX.utils.json_to_sheet(hoja.filas);
+    XLSX.utils.book_append_sheet(book, sheet, hoja.nombre.slice(0, 31));
+  }
+  XLSX.writeFile(book, `${nombreArchivo}-${toISODate(new Date())}.xlsx`);
+}

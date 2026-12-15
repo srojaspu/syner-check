@@ -1,75 +1,100 @@
+import { useMemo } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { ArrowRight02Icon, CheckmarkCircle02Icon } from "@hugeicons/core-free-icons";
+import {
+  ArrowRight02Icon,
+  ArrowUp01Icon,
+  CheckmarkCircle02Icon,
+} from "@hugeicons/core-free-icons";
 import type { AlertaItem } from "@/api/observabilidad";
+import { ordenarAlertasPorSeveridad, plural, tituloRegla } from "./etiquetas";
+import { resolverDestinoAlerta } from "./rutas";
 
 const SEVERIDAD: Record<
   string,
-  { etiqueta: string; clase: string }
+  { etiqueta: string; clase: string; punto: string }
 > = {
   critica: {
-    etiqueta: "CRÍTICA",
-    clase: "bg-destructive/10 text-destructive",
+    etiqueta: "Crítica",
+    clase: "border border-destructive/30 bg-destructive/10 text-destructive",
+    punto: "bg-destructive",
   },
   alta: {
-    etiqueta: "ALTA",
-    clase: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+    etiqueta: "Alta",
+    clase:
+      "border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+    punto: "bg-amber-500",
   },
   media: {
-    etiqueta: "MEDIA",
-    clase: "bg-sky-500/10 text-sky-700 dark:text-sky-400",
+    etiqueta: "Media",
+    clase:
+      "border border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-300",
+    punto: "bg-sky-500",
   },
   baja: {
-    etiqueta: "BAJA",
-    clase: "bg-muted text-muted-foreground",
+    etiqueta: "Baja",
+    clase: "border border-border bg-muted text-muted-foreground",
+    punto: "bg-muted-foreground",
   },
 };
 
 function severidadDe(clave: string) {
   return (
-    SEVERIDAD[clave] ?? {
-      etiqueta: clave.toUpperCase(),
-      clase: "bg-muted text-muted-foreground",
+    SEVERIDAD[clave.toLowerCase()] ?? {
+      etiqueta: clave,
+      clase: "border border-border bg-muted text-muted-foreground",
+      punto: "bg-muted-foreground",
     }
   );
 }
 
 /**
- * Alertas abiertas con su runbook. `accion_sugerida` y `ruta_ui` vienen del
- * servidor: la UI no reconstruye umbrales ni decide severidades.
+ * Alertas abiertas ordenadas por severidad con acción recomendada y enlace
+ * verificado hacia la vista donde corresponde investigar.
  */
 export function ListaAlertas({
   items,
   hrefHistorial,
+  onVerFuentes,
 }: {
   items: AlertaItem[];
   hrefHistorial?: string;
+  /** Callback para enfocar la banda de actualización de datos en alertas de fuentes. */
+  onVerFuentes?: () => void;
 }) {
-  if (items.length === 0) {
+  const ordenadas = useMemo(() => ordenarAlertasPorSeveridad(items), [items]);
+
+  if (ordenadas.length === 0) {
     return (
-      <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-400">
+      <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-4 py-3.5 text-sm text-emerald-700 dark:text-emerald-400">
         <HugeiconsIcon
           icon={CheckmarkCircle02Icon}
           size={18}
           strokeWidth={2}
           aria-hidden
         />
-        Sin alertas abiertas — todos los procesos dentro de umbral.
+        Sin alertas activas: todos los procesos operan dentro de los umbrales
+        esperados.
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-medium">
-          Alertas abiertas ({items.length})
-        </h2>
+    <section className="flex flex-col gap-3" aria-label="Alertas activas">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-base font-semibold">
+            Alertas activas ({ordenadas.length})
+          </h2>
+          <span className="text-xs text-muted-foreground">
+            Ordenadas por prioridad
+          </span>
+        </div>
         {hrefHistorial ? (
           <a
             href={hrefHistorial}
-            className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
           >
-            Ver historial
+            Ver historial completo
             <HugeiconsIcon
               icon={ArrowRight02Icon}
               size={12}
@@ -79,49 +104,105 @@ export function ListaAlertas({
           </a>
         ) : null}
       </div>
-      <ul className="flex flex-col divide-y rounded-xl border">
-        {items.map((alerta) => {
+
+      <ul className="flex flex-col divide-y rounded-xl border bg-card">
+        {ordenadas.map((alerta) => {
           const severidad = severidadDe(alerta.severidad);
+          const destino = resolverDestinoAlerta(alerta);
           return (
-            <li key={alerta.id} className="flex flex-col gap-1 px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold tracking-wide ${severidad.clase}`}
-                >
-                  {severidad.etiqueta}
-                </span>
-                <span className="text-sm font-medium">{alerta.mensaje}</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                {alerta.valor_actual ? (
-                  <span>Valor: {alerta.valor_actual}</span>
+            <li
+              key={alerta.id}
+              className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${severidad.clase}`}
+                  >
+                    <span
+                      aria-hidden
+                      className={`size-1.5 rounded-full ${severidad.punto}`}
+                    />
+                    {severidad.etiqueta}
+                  </span>
+                  <span className="text-sm font-semibold text-foreground">
+                    {tituloRegla(alerta.clave)}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    · {alerta.proceso}
+                  </span>
+                </div>
+
+                <p className="text-sm text-foreground/90">{alerta.mensaje}</p>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  {alerta.valor_actual ? (
+                    <span>
+                      <strong className="font-medium text-foreground">
+                        Valor actual:
+                      </strong>{" "}
+                      {alerta.valor_actual}
+                    </span>
+                  ) : null}
+                  {alerta.umbral ? (
+                    <span>
+                      <strong className="font-medium text-foreground">
+                        Umbral:
+                      </strong>{" "}
+                      {alerta.umbral}
+                    </span>
+                  ) : null}
+                  {alerta.veces > 1 ? (
+                    <span>
+                      Detectada en {plural(alerta.veces, "ciclo", "ciclos")}
+                    </span>
+                  ) : null}
+                </div>
+
+                {alerta.accion_sugerida ? (
+                  <p className="rounded-lg bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
+                    <strong className="font-medium text-foreground">
+                      Acción recomendada:
+                    </strong>{" "}
+                    {alerta.accion_sugerida}
+                  </p>
                 ) : null}
-                {alerta.umbral ? <span>Umbral: {alerta.umbral}</span> : null}
-                {alerta.veces > 1 ? <span>Repetida ×{alerta.veces}</span> : null}
               </div>
-              {alerta.accion_sugerida ? (
-                <p className="text-xs text-muted-foreground">
-                  Acción: {alerta.accion_sugerida}
-                </p>
-              ) : null}
-              {alerta.ruta_ui ? (
-                <a
-                  href={alerta.ruta_ui}
-                  className="inline-flex w-fit items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
-                >
-                  Investigar
-                  <HugeiconsIcon
-                    icon={ArrowRight02Icon}
-                    size={12}
-                    strokeWidth={2}
-                    aria-hidden
-                  />
-                </a>
-              ) : null}
+
+              <div className="flex shrink-0 items-center sm:pt-0.5">
+                {destino.enfocarFuentes && onVerFuentes ? (
+                  <button
+                    type="button"
+                    onClick={onVerFuentes}
+                    className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {destino.etiqueta}
+                    <HugeiconsIcon
+                      icon={ArrowUp01Icon}
+                      size={12}
+                      strokeWidth={2}
+                      aria-hidden
+                    />
+                  </button>
+                ) : destino.href ? (
+                  <a
+                    href={destino.href}
+                    className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {destino.etiqueta}
+                    <HugeiconsIcon
+                      icon={ArrowRight02Icon}
+                      size={12}
+                      strokeWidth={2}
+                      aria-hidden
+                    />
+                  </a>
+                ) : null}
+              </div>
             </li>
           );
         })}
       </ul>
-    </div>
+    </section>
   );
 }

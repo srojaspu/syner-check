@@ -27,7 +27,7 @@ vi.mock("../api/posLogs", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() },
 }));
 
 const CLIENT_LOGS: PosClientLog[] = [
@@ -600,5 +600,39 @@ describe("TerminalesPage", () => {
     render(<TerminalesPage onAuthFailure={onAuthFailure} />);
 
     await waitFor(() => expect(onAuthFailure).toHaveBeenCalled());
+  });
+
+  it("aplica la ventana de fechas recibida por deep-link y acota rangos mayores a 31 días", async () => {
+    const onAuthFailure = vi.fn();
+    const { rerender } = render(
+      <TerminalesPage
+        onAuthFailure={onAuthFailure}
+        deepLink={{ desde: "2026-11-10", hasta: "2026-11-16", seq: 1 }}
+      />,
+    );
+
+    await waitFor(() => expect(mockAnalysis).toHaveBeenCalledTimes(1));
+    expect(mockAnalysis.mock.calls[0][0]).toMatchObject({
+      desde: "2026-11-10T00:00:00-05:00",
+      hasta: "2026-11-16T23:59:00-05:00",
+    });
+
+    // Un rango de 90 días se acota de forma segura al tope de 31 días.
+    rerender(
+      <TerminalesPage
+        onAuthFailure={onAuthFailure}
+        deepLink={{ desde: "2026-08-01", hasta: "2026-11-16", seq: 2 }}
+      />,
+    );
+
+    await waitFor(() => expect(mockAnalysis).toHaveBeenCalledTimes(2));
+    const segunda = mockAnalysis.mock.calls[1][0] as {
+      desde: string;
+      hasta: string;
+    };
+    const duracionDias =
+      (Date.parse(segunda.hasta) - Date.parse(segunda.desde)) /
+      (24 * 60 * 60 * 1000);
+    expect(duracionDias).toBeLessThanOrEqual(31);
   });
 });

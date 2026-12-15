@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ObservabilidadPage, { resumenMarkdown } from "./ObservabilidadPage";
 import type {
@@ -13,12 +13,34 @@ const mocks = vi.hoisted(() => ({
   resumen: vi.fn(),
   frescura: vi.fn(),
   alertas: vi.fn(),
+  feSerie: vi.fn(),
+  feEmbudo: vi.fn(),
+  feIncidencias: vi.fn(),
+  feDiagnostico: vi.fn(),
+  sunatUso: vi.fn(),
+  sunatTrabajos: vi.fn(),
+  posBacklog: vi.fn(),
+  posEnvios: vi.fn(),
+  posFirmas: vi.fn(),
+  libros: vi.fn(),
+  almacen: vi.fn(),
 }));
 
 vi.mock("../api/observabilidad", () => ({
   getObservabilidadResumen: mocks.resumen,
   getObservabilidadFrescura: mocks.frescura,
   getObservabilidadAlertas: mocks.alertas,
+  getObservabilidadFeSerie: mocks.feSerie,
+  getObservabilidadFeEmbudo: mocks.feEmbudo,
+  getObservabilidadFeIncidencias: mocks.feIncidencias,
+  getObservabilidadFeDiagnostico: mocks.feDiagnostico,
+  getObservabilidadSunatUso: mocks.sunatUso,
+  getObservabilidadSunatTrabajos: mocks.sunatTrabajos,
+  getObservabilidadPosBacklog: mocks.posBacklog,
+  getObservabilidadPosEnvios: mocks.posEnvios,
+  getObservabilidadPosFirmas: mocks.posFirmas,
+  getObservabilidadLibros: mocks.libros,
+  getObservabilidadAlmacen: mocks.almacen,
 }));
 
 afterEach(() => {
@@ -68,7 +90,9 @@ const RESUMEN: Envoltura<ResumenDatos> = {
     alertas: { abiertas: 2, critica: 0, alta: 1, media: 1 },
     fuentes_degradadas: 1,
   },
-  avisos: ["POS_Eventos: dato de hace 16 h (umbral 60 min · ETL OK)"],
+  avisos: [
+    "POS_Eventos: sin registros nuevos desde hace 16 h 25 min (límite 60 min); el ETL funciona correctamente.",
+  ],
 };
 
 const FRESCURA: Envoltura<FrescuraDatos> = {
@@ -145,23 +169,30 @@ function ok() {
   mocks.alertas.mockResolvedValue(ALERTAS);
 }
 
-describe("ObservabilidadPage (Torre)", () => {
-  it("muestra frescura, semaforo, KPIs, avisos y alertas", async () => {
+describe("ObservabilidadPage (Resumen general)", () => {
+  it("muestra actualización de datos, estado general, KPIs formales, avisos desplegables y alertas", async () => {
     ok();
     render(<ObservabilidadPage onAuthFailure={vi.fn()} />);
 
     await waitFor(() =>
-      expect(screen.getByText(/Estado global: Atención requerida/)).toBeTruthy(),
+      expect(screen.getByText(/Estado general: Atención requerida/)).toBeTruthy(),
     );
-    expect(screen.getByText("FE_Ejecucion: al día")).toBeTruthy();
-    expect(screen.getByText("POS_Eventos: atrasado")).toBeTruthy();
+    expect(screen.getByText("Generador FE: actualizado")).toBeTruthy();
+    expect(screen.getByText("Eventos POS: desactualizado")).toBeTruthy();
     expect(
-      screen.getByText("POS_Eventos: dato de hace 16 h (umbral 60 min · ETL OK)"),
+      screen.getByText(/1 fuente sin registros nuevos en origen/),
     ).toBeTruthy();
-    expect(screen.getByText("164 ejec.")).toBeTruthy();
-    expect(screen.getByText("6,606 llam.")).toBeTruthy();
-    expect(screen.getByText("4,433 pend.")).toBeTruthy();
-    expect(screen.getByText("EN_ESPERA")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Ver detalle/ }));
+    expect(
+      screen.getByText(
+        "POS_Eventos: sin registros nuevos desde hace 16 h 25 min (límite 60 min); el ETL funciona correctamente.",
+      ),
+    ).toBeTruthy();
+
+    expect(screen.getByText("164 emisiones")).toBeTruthy();
+    expect(screen.getByText("6,606 consultas")).toBeTruthy();
+    expect(screen.getByText("4,433 pendientes")).toBeTruthy();
+    expect(screen.getByText("En espera")).toBeTruthy();
     expect(
       screen.getByText("POS: 4.433 eventos pendientes en EventoD."),
     ).toBeTruthy();
@@ -175,26 +206,64 @@ describe("ObservabilidadPage (Torre)", () => {
     render(<ObservabilidadPage onAuthFailure={vi.fn()} />);
 
     await waitFor(() =>
-      expect(screen.getByText("No se pudo cargar la torre")).toBeTruthy(),
+      expect(
+        screen.getByText("No se pudo cargar el resumen general"),
+      ).toBeTruthy(),
     );
     expect(screen.getByText("Mart no disponible.")).toBeTruthy();
     expect(mocks.resumen).toHaveBeenCalledTimes(1);
   });
 
-  it("anuncia vista pendiente en lugar de mostrar la torre sin aviso", () => {
+  it("anuncia una subruta desconocida en lugar de mostrar el resumen sin aviso", () => {
     ok();
+    render(<ObservabilidadPage onAuthFailure={vi.fn()} vista="otra" />);
+
+    expect(screen.getByText("otra: vista en construcción")).toBeTruthy();
+    expect(screen.getByText("Volver al resumen general")).toBeTruthy();
+    expect(mocks.resumen).not.toHaveBeenCalled();
+  });
+
+  it("navega a la vista Validador SUNAT con subnavegación activa", async () => {
+    mocks.frescura.mockResolvedValue(FRESCURA);
+    mocks.sunatUso.mockResolvedValue({
+      ...RESUMEN,
+      ventana: { desde: "2026-12-08", hasta: "2026-12-14", tz: "America/Lima" },
+      datos: {
+        total: 100,
+        pct_sondeo: 98.3,
+        pct_429: 9.8,
+        razon_sondeo_validacion: 57.5,
+        recomendacion: "Aumentar intervalo de sondeo de estado.php.",
+        items: [],
+      },
+    });
+    mocks.sunatTrabajos.mockResolvedValue({
+      ...RESUMEN,
+      datos: {
+        resumen_estados: [],
+        errores_por_tipo: [],
+        trabajos_recientes_error: [],
+      },
+    });
     render(<ObservabilidadPage onAuthFailure={vi.fn()} vista="sunat" />);
 
+    await waitFor(() =>
+      expect(
+        screen.getByText("Control de frecuencia de consultas (límite SUNAT)"),
+      ).toBeTruthy(),
+    );
+    expect(screen.getByText(/Aumentar intervalo de sondeo/)).toBeTruthy();
     expect(
-      screen.getByText("SUNAT: vista en construcción"),
-    ).toBeTruthy();
-    expect(screen.getByText("Volver a la torre")).toBeTruthy();
+      screen
+        .getByRole("link", { name: "Validador SUNAT" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
     expect(mocks.resumen).not.toHaveBeenCalled();
   });
 });
 
 describe("resumenMarkdown", () => {
-  it("genera un bloque sin PII con estado, montos y acciones", () => {
+  it("genera un bloque formal sin PII con estado, montos y acciones", () => {
     const texto = resumenMarkdown(
       RESUMEN.datos,
       ALERTAS.datos.items,
@@ -203,7 +272,9 @@ describe("resumenMarkdown", () => {
     expect(texto).toContain("# Observabilidad — Atención requerida");
     expect(texto).toContain("S/ 354,861.72");
     expect(texto).toContain("S/ 1,072,457.85");
-    expect(texto).toContain("[MEDIA] POS: 4.433 eventos pendientes en EventoD.");
-    expect(texto).toContain("Acción: Verificar tendencia diaria.");
+    expect(texto).toContain(
+      "[MEDIA] Acumulación de eventos POS pendientes: POS: 4.433 eventos pendientes en EventoD.",
+    );
+    expect(texto).toContain("Acción recomendada: Verificar tendencia diaria.");
   });
 });

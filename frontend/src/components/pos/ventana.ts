@@ -229,3 +229,57 @@ export function etiquetaVentana(ventana: Ventana): string {
     }, ${parte.hora}`;
   return `${formatear(inicio)} → ${formatear(fin)}`;
 }
+
+const FECHA_SOLA = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Construye una ventana válida para Terminales a partir de query params
+ * (`desde` y `hasta` en `YYYY-MM-DD` o ISO con offset). Si el tramo supera
+ * `MAX_VENTANA_DIAS`, lo recorta desde el final para no rechazar el deep-link.
+ */
+export function ventanaDesdeParametros(
+  desdeRaw: string,
+  hastaRaw: string,
+  ahora: Date = new Date(),
+): { ventana: Ventana; acotado: boolean } | null {
+  const d = desdeRaw.trim();
+  const h = hastaRaw.trim();
+  if (!d || !h) return null;
+
+  let desdeIso: string | null = null;
+  let hastaIso: string | null = null;
+
+  if (FECHA_SOLA.test(d)) {
+    desdeIso = horaLocalAIso(`${d}T00:00`);
+  } else if (!Number.isNaN(Date.parse(d))) {
+    desdeIso = d;
+  }
+
+  if (FECHA_SOLA.test(h)) {
+    const [anio, mes, dia] = h.split("-").map(Number);
+    const fechaFin = new Date(anio, mes - 1, dia);
+    const horasFin = horasPorDefectoDeUnDia(fechaFin, ahora).fin;
+    hastaIso = diaHoraLimaAIso(fechaFin, horasFin.hora, horasFin.minuto);
+  } else if (!Number.isNaN(Date.parse(h))) {
+    hastaIso = h;
+  }
+
+  if (!desdeIso || !hastaIso) return null;
+
+  const inicioMs = Date.parse(desdeIso);
+  const finMs = Date.parse(hastaIso);
+  if (Number.isNaN(inicioMs) || Number.isNaN(finMs) || finMs <= inicioMs) {
+    return null;
+  }
+
+  const maxMs = MAX_VENTANA_DIAS * DIA_MS;
+  if (finMs - inicioMs > maxMs) {
+    const inicioAcotado = new Date(finMs - maxMs);
+    const desdeAcotado = formatLimaIso(inicioAcotado);
+    const validado = validarVentana(desdeAcotado, hastaIso);
+    return validado.ok ? { ventana: validado.ventana, acotado: true } : null;
+  }
+
+  const validado = validarVentana(desdeIso, hastaIso);
+  return validado.ok ? { ventana: validado.ventana, acotado: false } : null;
+}

@@ -1370,4 +1370,48 @@ describe("IntelisisUfePage", () => {
     ).toBeTruthy();
     expect(container.querySelector('[data-slot="alert"]')).toBeNull();
   });
+
+  it("aplica el deep-link de documento e id_venta cambiando a búsqueda por número y abriendo el detalle", async () => {
+    render(
+      <IntelisisUfePage
+        onAuthFailure={vi.fn()}
+        deepLink={{ documento: "601-00092181", idVenta: 7541909, seq: 1 }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mocks.ufe.buscar).toHaveBeenCalledWith("601-00092181");
+      expect(mocks.ufe.abrirDetalle).toHaveBeenCalledWith(7541909);
+    });
+    const input = screen.getByLabelText(
+      "Numero de comprobante",
+    ) as HTMLInputElement;
+    expect(input.value).toBe("601-00092181");
+  });
+
+  it("abre automáticamente el detalle cuando el deep-link solo incluye documento y encuentra una fila", async () => {
+    const doc = fila({ id_venta: 9911, documento: "110-00063776" });
+    const { rerender } = render(
+      <IntelisisUfePage
+        onAuthFailure={vi.fn()}
+        deepLink={{ documento: "110-00063776", seq: 2 }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mocks.ufe.buscar).toHaveBeenCalledWith("110-00063776");
+    });
+
+    mocks.ufe.busqueda = { documento: "110-00063776", rows: [doc] };
+    rerender(
+      <IntelisisUfePage
+        onAuthFailure={vi.fn()}
+        deepLink={{ documento: "110-00063776", seq: 2 }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mocks.ufe.abrirDetalle).toHaveBeenCalledWith(9911);
+    });
+  });
 });

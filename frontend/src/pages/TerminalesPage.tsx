@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   InformationCircleIcon,
@@ -19,6 +19,7 @@ import { PosEventosWorkspace } from "../components/pos/PosEventosWorkspace";
 import { RANGO_POR_DEFECTO, type RangoId } from "../components/pos/rangos";
 import {
   ventanaDeRango,
+  ventanaDesdeParametros,
   type SeleccionVentana,
   type Ventana,
 } from "../components/pos/ventana";
@@ -37,18 +38,69 @@ import {
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
-interface TerminalesPageProps {
-  onAuthFailure: () => void;
+export interface TerminalesDeepLink {
+  desde: string;
+  hasta: string;
+  /** Secuencia creciente para reaplicar el enlace aunque la pantalla siga montada. */
+  seq: number;
 }
 
-export default function TerminalesPage({ onAuthFailure }: TerminalesPageProps) {
-  const [seleccion, setSeleccion] = useState<SeleccionVentana>({
-    tipo: "preset",
-    rango: RANGO_POR_DEFECTO,
-  });
-  const [ventana, setVentana] = useState<Ventana>(() =>
-    ventanaDeRango(RANGO_POR_DEFECTO),
+interface TerminalesPageProps {
+  onAuthFailure: () => void;
+  /** La pestaña está visible; evita que el sheet quede abierto al cambiar de vista. */
+  activo?: boolean;
+  deepLink?: TerminalesDeepLink | null;
+}
+
+export default function TerminalesPage({
+  onAuthFailure,
+  activo = true,
+  deepLink = null,
+}: TerminalesPageProps) {
+  const inicialDeepLink = useMemo(
+    () =>
+      deepLink ? ventanaDesdeParametros(deepLink.desde, deepLink.hasta) : null,
+    // Solo evalúa el estado inicial de montaje; cambios posteriores los maneja el efecto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
+
+  const [seleccion, setSeleccion] = useState<SeleccionVentana>(() =>
+    inicialDeepLink
+      ? { tipo: "personalizada" }
+      : { tipo: "preset", rango: RANGO_POR_DEFECTO },
+  );
+  const [ventana, setVentana] = useState<Ventana>(() =>
+    inicialDeepLink
+      ? inicialDeepLink.ventana
+      : ventanaDeRango(RANGO_POR_DEFECTO),
+  );
+  const ultimoDeepLinkSeq = useRef<number>(
+    inicialDeepLink && deepLink ? deepLink.seq : 0,
+  );
+
+  useEffect(() => {
+    if (inicialDeepLink?.acotado) {
+      toast.info(
+        "El período se ajustó al máximo de 31 días permitido en Terminales.",
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!deepLink || deepLink.seq === ultimoDeepLinkSeq.current) return;
+    ultimoDeepLinkSeq.current = deepLink.seq;
+    const resuelto = ventanaDesdeParametros(deepLink.desde, deepLink.hasta);
+    if (!resuelto) return;
+    setSeleccion({ tipo: "personalizada" });
+    setVentana(resuelto.ventana);
+    if (resuelto.acotado) {
+      toast.info(
+        "El período se ajustó al máximo de 31 días permitido en Terminales.",
+      );
+    }
+  }, [deepLink]);
 
   const [data, setData] = useState<PosAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
@@ -307,7 +359,7 @@ export default function TerminalesPage({ onAuthFailure }: TerminalesPageProps) {
       ) : null}
 
       <EventoDetalleSheet
-        open={detalleAbierto}
+        open={activo && detalleAbierto}
         onOpenChange={setDetalleAbierto}
         loading={detalleLoading}
         evento={detalle}

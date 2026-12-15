@@ -63,10 +63,33 @@ const TIPO_UFE: Record<string, string> = {
  * **periodo** o por **numero de comprobante**. En los dos casos se consulta
  * solo al pulsar "Consultar".
  */
+export interface IntelisisUfeDeepLink {
+  documento?: string;
+  idVenta?: number;
+  desde?: string;
+  hasta?: string;
+  /** Secuencia creciente para reactivar el deep-link incluso con el mismo documento. */
+  seq: number;
+}
+
+const FECHA_ISO_UFE = /^\d{4}-\d{2}-\d{2}$/;
+
+function fechaLocalDesdeIso(iso: string): Date | null {
+  if (!FECHA_ISO_UFE.test(iso)) return null;
+  const [anio, mes, dia] = iso.split("-").map(Number);
+  const fecha = new Date(anio, mes - 1, dia);
+  return Number.isNaN(fecha.getTime()) ? null : fecha;
+}
+
 export default function IntelisisUfePage({
   onAuthFailure,
+  activo = true,
+  deepLink = null,
 }: {
   onAuthFailure: () => void;
+  /** La pestaña está visible; oculta portales (drawers/modales) al navegar fuera. */
+  activo?: boolean;
+  deepLink?: IntelisisUfeDeepLink | null;
 }) {
   const ufe = useIntelisisUfe(onAuthFailure);
   const { sunat, active: operacionActiva } = useOperations();
@@ -136,6 +159,79 @@ export default function IntelisisUfePage({
     void ufe.run(consulta.desde, consulta.hasta, consulta.filtros);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consulta]);
+
+  // Deep-links desde Observabilidad (`#/intelisis-ufe?documento=...&id_venta=...`
+  // o `?desde=...&hasta=...`): cambia al modo adecuado, ejecuta la búsqueda y
+  // abre automáticamente la ficha de trazabilidad correspondiente.
+  const ultimoDeepLinkSeq = useRef<number>(0);
+  const autoAbrirDocumento = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!deepLink || deepLink.seq === ultimoDeepLinkSeq.current) return;
+    ultimoDeepLinkSeq.current = deepLink.seq;
+
+    const doc = (deepLink.documento ?? "").trim();
+    const idVenta =
+      typeof deepLink.idVenta === "number" &&
+      Number.isInteger(deepLink.idVenta) &&
+      deepLink.idVenta > 0
+        ? deepLink.idVenta
+        : null;
+
+    if (doc || idVenta !== null) {
+      setFormError(null);
+      setBorrador({});
+      setModo("number");
+      if (doc) {
+        setDocumentoBuscado(doc);
+        autoAbrirDocumento.current = idVenta === null ? doc : null;
+        void ufe.buscar(doc);
+      } else {
+        autoAbrirDocumento.current = null;
+      }
+      if (idVenta !== null) {
+        void ufe.abrirDetalle(idVenta);
+      }
+      return;
+    }
+
+    if (deepLink.desde && deepLink.hasta) {
+      const inicio = fechaLocalDesdeIso(deepLink.desde);
+      const fin = fechaLocalDesdeIso(deepLink.hasta);
+      if (inicio && fin && fin.getTime() >= inicio.getTime()) {
+        const dias =
+          Math.round((fin.getTime() - inicio.getTime()) / (1000 * 60 * 60 * 24)) +
+          1;
+        if (dias <= MAX_DIAS) {
+          setFormError(null);
+          setBorrador({});
+          setModo("range");
+          setRange({ from: inicio, to: fin });
+          setTipos([...ALL_TIPOS_UFE]);
+          setConsulta({
+            desde: deepLink.desde,
+            hasta: deepLink.hasta,
+            filtros: {
+              tipos: ALL_TIPOS_UFE.map((tipo) => TIPO_UFE[tipo]).filter(Boolean),
+            },
+          });
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLink]);
+
+  // Si el deep-link solo trajo `documento` (sin `id_venta`), al terminar la
+  // búsqueda y encontrar una coincidencia única se abre la ficha directo.
+  useEffect(() => {
+    const objetivo = autoAbrirDocumento.current;
+    if (!objetivo || !ufe.busqueda) return;
+    if (ufe.busqueda.documento !== objetivo) return;
+    autoAbrirDocumento.current = null;
+    if (ufe.busqueda.rows.length === 1) {
+      void ufe.abrirDetalle(ufe.busqueda.rows[0].id_venta);
+    }
+  }, [ufe.busqueda, ufe.abrirDetalle]);
 
   const consultarPeriodo = useCallback(() => {
     if (!range?.from || !range?.to) {
@@ -586,6 +682,7 @@ export default function IntelisisUfePage({
           label="Numero de comprobante"
           placeholder="Ej. B710-00004539"
           hint="Busca el comprobante por su numero oficial (prefijo de tipo, serie y correlativo), sin periodo."
+          externalValue={documentoBuscado || undefined}
           onSearch={(documento) => {
             setFormError(null);
             setDocumentoBuscado(documento);
@@ -737,7 +834,7 @@ export default function IntelisisUfePage({
       />
 
       <IntelisisUfeDetalle
-        open={Boolean(ufe.detalle) || ufe.detalleLoading}
+        open={activo && (Boolean(ufe.detalle) || ufe.detalleLoading)}
         detalle={ufe.detalle}
         loading={ufe.detalleLoading}
         error={ufe.detalleError}

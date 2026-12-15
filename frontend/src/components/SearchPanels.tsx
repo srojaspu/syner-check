@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { DateRange } from "react-day-picker";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -132,6 +132,7 @@ export function NumberPanel({
   label = "Número",
   placeholder = "Ej. F001-00012345",
   hint,
+  externalValue,
 }: {
   disabled?: boolean;
   /** Busqueda en curso: deshabilita y muestra el indicador. */
@@ -140,11 +141,20 @@ export function NumberPanel({
   label?: string;
   placeholder?: string;
   hint?: string;
+  /** Valor externo para precargar el campo desde un enlace directo (deep-link). */
+  externalValue?: string;
 }) {
-  const [number, setNumber] = useState("");
+  const [number, setNumber] = useState(externalValue ?? "");
   const [error, setError] = useState<string | null>(null);
   const [errorSeq, setErrorSeq] = useState(0);
   const ocupado = disabled || loading;
+
+  useEffect(() => {
+    if (externalValue !== undefined) {
+      setNumber(externalValue);
+      setError(null);
+    }
+  }, [externalValue]);
 
   const submit = () => {
     if (ocupado) return;

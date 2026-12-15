@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Loading02Icon } from "@hugeicons/core-free-icons";
 import { Account, AppShell, LoginCard, TopBar } from "./components/AppShell";
@@ -9,6 +9,8 @@ import { NotificationProvider } from "./components/NotificationCenter";
 import { OperationsHost } from "./operations/OperationsHost";
 import { OperationsProvider } from "./operations/OperationsContext";
 import ComprobantesPage from "./pages/ComprobantesPage";
+import type { IntelisisUfeDeepLink } from "./pages/IntelisisUfePage";
+import type { TerminalesDeepLink } from "./pages/TerminalesPage";
 import { ThemeProvider } from "./theme/ThemeContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -55,12 +57,67 @@ function Workspace() {
   const [visitedObservabilidad, setVisitedObservabilidad] = useState(
     ruta === "observabilidad",
   );
+  const deepLinkSeq = useRef(0);
+  const [ufeDeepLink, setUfeDeepLink] = useState<IntelisisUfeDeepLink | null>(
+    () => {
+      if (ruta !== "intelisis-ufe") return null;
+      const doc = ubicacion.params.get("documento")?.trim() || undefined;
+      const rawId = ubicacion.params.get("id_venta")?.trim();
+      const idVenta = rawId && /^\d+$/.test(rawId) ? Number(rawId) : undefined;
+      const desde = ubicacion.params.get("desde")?.trim() || undefined;
+      const hasta = ubicacion.params.get("hasta")?.trim() || undefined;
+      if (!doc && !idVenta && !(desde && hasta)) return null;
+      deepLinkSeq.current += 1;
+      return { documento: doc, idVenta, desde, hasta, seq: deepLinkSeq.current };
+    },
+  );
+  const [terminalesDeepLink, setTerminalesDeepLink] =
+    useState<TerminalesDeepLink | null>(() => {
+      if (ruta !== "terminales") return null;
+      const desde = ubicacion.params.get("desde")?.trim();
+      const hasta = ubicacion.params.get("hasta")?.trim();
+      if (!desde || !hasta) return null;
+      deepLinkSeq.current += 1;
+      return { desde, hasta, seq: deepLinkSeq.current };
+    });
+
+  const primeraUbicacion = useRef(true);
   useEffect(() => {
     if (ruta === "intelisis-ufe") setVisitedUfe(true);
     if (ruta === "series-sucursal") setVisitedSeries(true);
     if (ruta === "terminales") setVisitedTerminales(true);
     if (ruta === "observabilidad") setVisitedObservabilidad(true);
-  }, [ruta]);
+
+    if (primeraUbicacion.current) {
+      primeraUbicacion.current = false;
+      return;
+    }
+
+    if (ruta === "intelisis-ufe") {
+      const doc = ubicacion.params.get("documento")?.trim() || undefined;
+      const rawId = ubicacion.params.get("id_venta")?.trim();
+      const idVenta = rawId && /^\d+$/.test(rawId) ? Number(rawId) : undefined;
+      const desde = ubicacion.params.get("desde")?.trim() || undefined;
+      const hasta = ubicacion.params.get("hasta")?.trim() || undefined;
+      if (doc || idVenta || (desde && hasta)) {
+        deepLinkSeq.current += 1;
+        setUfeDeepLink({
+          documento: doc,
+          idVenta,
+          desde,
+          hasta,
+          seq: deepLinkSeq.current,
+        });
+      }
+    } else if (ruta === "terminales") {
+      const desde = ubicacion.params.get("desde")?.trim();
+      const hasta = ubicacion.params.get("hasta")?.trim();
+      if (desde && hasta) {
+        deepLinkSeq.current += 1;
+        setTerminalesDeepLink({ desde, hasta, seq: deepLinkSeq.current });
+      }
+    }
+  }, [ruta, ubicacion]);
 
   if (!ready) {
     return (
@@ -105,7 +162,11 @@ function Workspace() {
         {visitedUfe ? (
           <div hidden={!enUfe} aria-hidden={!enUfe || undefined}>
             <Suspense fallback={<PageSkeleton />}>
-              <IntelisisUfePage onAuthFailure={onAuthFailure} />
+              <IntelisisUfePage
+                onAuthFailure={onAuthFailure}
+                activo={enUfe}
+                deepLink={ufeDeepLink}
+              />
             </Suspense>
           </div>
         ) : null}
@@ -121,7 +182,11 @@ function Workspace() {
         {visitedTerminales ? (
           <div hidden={!enTerminales} aria-hidden={!enTerminales || undefined}>
             <Suspense fallback={<PageSkeleton />}>
-              <TerminalesPage onAuthFailure={onAuthFailure} />
+              <TerminalesPage
+                onAuthFailure={onAuthFailure}
+                activo={enTerminales}
+                deepLink={terminalesDeepLink}
+              />
             </Suspense>
           </div>
         ) : null}
