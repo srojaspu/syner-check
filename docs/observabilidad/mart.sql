@@ -21,6 +21,10 @@
 --      fe_worker_estado, sunat_error_dia, importe en fe_incidencia y pos_envio_dia,
 --      salud ETL en frescura y runbooks + MTTR (resuelta_en) en alertas.
 --
+-- Idempotencia: el script puede re-ejecutarse sin errores ni pérdida de datos.
+--   Las tablas/índices se crean solo si no existen; las reglas solo se insertan si
+--   faltan; función, procedimientos y vistas usan CREATE OR ALTER.
+--
 -- Prerrequisitos (DBA):
 --   1. CREATE DATABASE PU_Observabilidad;
 --      ALTER DATABASE PU_Observabilidad SET COMPATIBILITY_LEVEL = 140;
@@ -34,6 +38,7 @@
 --      linked server 172.0.2.162, y db_datawriter + EXECUTE ON SCHEMA::obs solo aquí.
 --   4. SQL Agent job cada 5 min: EXEC obs.sp_refresh_all;
 --   5. SQL Agent job diario (madrugada): EXEC obs.sp_purgar;
+--      (script idempotente listo en docs/observabilidad/sql_agent_jobs.sql)
 -- =============================================================================
 USE PU_Observabilidad;
 GO
@@ -44,41 +49,59 @@ GO
 -- -----------------------------------------------------------------------------
 -- Control de carga y configuración de reglas/runbooks
 -- -----------------------------------------------------------------------------
-CREATE TABLE obs.etl_ejecucion (
-    id           int IDENTITY(1,1) NOT NULL CONSTRAINT pk_etl_ejecucion PRIMARY KEY,
-    proceso      sysname           NOT NULL,
-    inicio       datetime2(3)      NOT NULL CONSTRAINT df_etl_inicio DEFAULT SYSDATETIME(),
-    fin          datetime2(3)      NULL,
-    duracion_ms  int               NULL,
-    filas        int               NULL,
-    estado       varchar(12)       NOT NULL, -- OK | ERROR | DEGRADADA
-    error        nvarchar(1000)    NULL
-);
-CREATE INDEX ix_etl_ejecucion_proceso_id ON obs.etl_ejecucion (proceso, id DESC);
+IF OBJECT_ID(N'obs.etl_ejecucion', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.etl_ejecucion (
+        id           int IDENTITY(1,1) NOT NULL CONSTRAINT pk_etl_ejecucion PRIMARY KEY,
+        proceso      sysname           NOT NULL,
+        inicio       datetime2(3)      NOT NULL CONSTRAINT df_etl_inicio DEFAULT SYSDATETIME(),
+        fin          datetime2(3)      NULL,
+        duracion_ms  int               NULL,
+        filas        int               NULL,
+        estado       varchar(12)       NOT NULL, -- OK | ERROR | DEGRADADA
+        error        nvarchar(1000)    NULL
+    );
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ix_etl_ejecucion_proceso_id'
+      AND object_id = OBJECT_ID(N'obs.etl_ejecucion')
+)
+BEGIN
+    CREATE INDEX ix_etl_ejecucion_proceso_id ON obs.etl_ejecucion (proceso, id DESC);
+END;
 
-CREATE TABLE obs.watermark (
-    fuente         sysname       NOT NULL CONSTRAINT pk_watermark PRIMARY KEY,
-    ultimo_id      bigint        NULL,
-    ultima_fecha   datetime2(3)  NULL,
-    actualizado    datetime2(3)  NOT NULL CONSTRAINT df_wm_act DEFAULT SYSDATETIME()
-);
+IF OBJECT_ID(N'obs.watermark', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.watermark (
+        fuente         sysname       NOT NULL CONSTRAINT pk_watermark PRIMARY KEY,
+        ultimo_id      bigint        NULL,
+        ultima_fecha   datetime2(3)  NULL,
+        actualizado    datetime2(3)  NOT NULL CONSTRAINT df_wm_act DEFAULT SYSDATETIME()
+    );
+END;
 
-CREATE TABLE obs.regla_alerta (
-    clave            varchar(60)   NOT NULL CONSTRAINT pk_regla_alerta PRIMARY KEY,
-    proceso          varchar(30)   NOT NULL,
-    severidad        varchar(10)   NOT NULL, -- critica | alta | media | baja
-    silencio_min     int           NOT NULL,
-    umbral_texto     nvarchar(120) NOT NULL,
-    accion_sugerida  nvarchar(300) NOT NULL,
-    ruta_ui          varchar(80)   NOT NULL,
-    activa           bit           NOT NULL CONSTRAINT df_regla_act DEFAULT 1
-);
+IF OBJECT_ID(N'obs.regla_alerta', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.regla_alerta (
+        clave            varchar(60)   NOT NULL CONSTRAINT pk_regla_alerta PRIMARY KEY,
+        proceso          varchar(30)   NOT NULL,
+        severidad        varchar(10)   NOT NULL, -- critica | alta | media | baja
+        silencio_min     int           NOT NULL,
+        umbral_texto     nvarchar(120) NOT NULL,
+        accion_sugerida  nvarchar(300) NOT NULL,
+        ruta_ui          varchar(80)   NOT NULL,
+        activa           bit           NOT NULL CONSTRAINT df_regla_act DEFAULT 1
+    );
+END;
 
 -- Umbrales y runbooks embebidos aprobados por TI.
-IF NOT EXISTS (SELECT 1 FROM obs.regla_alerta)
+-- Idempotente: solo inserta reglas faltantes; no sobrescribe ajustes manuales existentes.
 INSERT INTO obs.regla_alerta
     (clave, proceso, severidad, silencio_min, umbral_texto, accion_sugerida, ruta_ui)
-VALUES
+SELECT v.clave, v.proceso, v.severidad, v.silencio_min, v.umbral_texto, v.accion_sugerida, v.ruta_ui
+FROM (VALUES
     ('fe_worker',           'FE',         'critica', 30,   N'Sin latido > 15 min',
      N'Verificar servicio/job del worker FE y SPID activo; reiniciar worker y escalar a guardia.',
      '#/observabilidad/fe'),
@@ -93,7 +116,7 @@ VALUES
      '#/observabilidad/sunat'),
     ('sire_estancada',      'Libros',     'alta',    1440, N'Carga Procesando > 24 h',
      N'Validar IdCarga y MensajeEstado con contabilidad antes de cerrar o reprocesar.',
-     '#/observabilidad'),
+     '#/observabilidad/libros'),
     ('sunat_429',           'SUNAT',      'media',   60,   N'Tasa 429 > 5% en 15 min (>= 20 llam.)',
      N'Revisar razón sondeo/validación y aumentar backoff de estado.php si persiste.',
      '#/observabilidad/sunat'),
@@ -105,251 +128,361 @@ VALUES
      '#/observabilidad/pos'),
     ('frescura',            'Plataforma', 'media',   60,   N'Lag > umbral o ETL en ERROR',
      N'Confirmar si el motivo es fallo de ETL/linked server o ausencia de actividad en origen.',
-     '#/observabilidad');
+     '#/observabilidad')
+) AS v (clave, proceso, severidad, silencio_min, umbral_texto, accion_sugerida, ruta_ui)
+WHERE NOT EXISTS (
+    SELECT 1 FROM obs.regla_alerta r WHERE r.clave = v.clave
+);
 
 -- -----------------------------------------------------------------------------
 -- Hechos FE / Carvajal
 -- -----------------------------------------------------------------------------
-CREATE TABLE obs.fe_ejecucion_dia (
-    dia           date          NOT NULL,
-    estado        varchar(40)   NOT NULL,
-    etapa         varchar(60)   NOT NULL CONSTRAINT df_fe_etapa DEFAULT '',
-    ejecuciones   int           NOT NULL,
-    ms_suma       bigint        NOT NULL CONSTRAINT df_fe_ms_suma DEFAULT 0,
-    con_duracion  int           NOT NULL CONSTRAINT df_fe_con_dur DEFAULT 0,
-    ms_prom       int           NULL,
-    ms_max        int           NULL,
-    ultimo        datetime2(3)  NULL,
-    CONSTRAINT pk_fe_ejecucion_dia PRIMARY KEY (dia, estado, etapa)
-);
-CREATE INDEX ix_fe_ejecucion_dia_estado ON obs.fe_ejecucion_dia (estado, dia);
+IF OBJECT_ID(N'obs.fe_ejecucion_dia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.fe_ejecucion_dia (
+        dia           date          NOT NULL,
+        estado        varchar(40)   NOT NULL,
+        etapa         varchar(60)   NOT NULL CONSTRAINT df_fe_etapa DEFAULT '',
+        ejecuciones   int           NOT NULL,
+        ms_suma       bigint        NOT NULL CONSTRAINT df_fe_ms_suma DEFAULT 0,
+        con_duracion  int           NOT NULL CONSTRAINT df_fe_con_dur DEFAULT 0,
+        ms_prom       int           NULL,
+        ms_max        int           NULL,
+        ultimo        datetime2(3)  NULL,
+        CONSTRAINT pk_fe_ejecucion_dia PRIMARY KEY (dia, estado, etapa)
+    );
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ix_fe_ejecucion_dia_estado'
+      AND object_id = OBJECT_ID(N'obs.fe_ejecucion_dia')
+)
+BEGIN
+    CREATE INDEX ix_fe_ejecucion_dia_estado ON obs.fe_ejecucion_dia (estado, dia);
+END;
 
 -- Grano diario exclusivo para percentiles reales (evita MAX(ms_p95) entre subgrupos).
-CREATE TABLE obs.fe_latencia_dia (
-    dia             date NOT NULL CONSTRAINT pk_fe_latencia_dia PRIMARY KEY,
-    ejecuciones_ok  int  NOT NULL,
-    ms_prom         int  NULL,
-    ms_p50          int  NULL,
-    ms_p95          int  NULL,
-    ms_max          int  NULL
-);
+IF OBJECT_ID(N'obs.fe_latencia_dia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.fe_latencia_dia (
+        dia             date NOT NULL CONSTRAINT pk_fe_latencia_dia PRIMARY KEY,
+        ejecuciones_ok  int  NOT NULL,
+        ms_prom         int  NULL,
+        ms_p50          int  NULL,
+        ms_p95          int  NULL,
+        ms_max          int  NULL
+    );
+END;
 
 -- Causa raíz de errores del generador (sin PII).
-CREATE TABLE obs.fe_error_dia (
-    dia                  date          NOT NULL,
-    error_numero         int           NOT NULL,
-    error_procedimiento  nvarchar(128) NOT NULL,
-    etapa                varchar(60)   NOT NULL CONSTRAINT df_fe_err_etapa DEFAULT '',
-    sucursal             int           NOT NULL CONSTRAINT df_fe_err_suc DEFAULT -1,
-    casos                int           NOT NULL,
-    ultimo               datetime2(3)  NULL,
-    CONSTRAINT pk_fe_error_dia PRIMARY KEY (dia, error_numero, error_procedimiento, etapa, sucursal)
-);
-CREATE INDEX ix_fe_error_dia_dia ON obs.fe_error_dia (dia);
+IF OBJECT_ID(N'obs.fe_error_dia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.fe_error_dia (
+        dia                  date          NOT NULL,
+        error_numero         int           NOT NULL,
+        error_procedimiento  nvarchar(128) NOT NULL,
+        etapa                varchar(60)   NOT NULL CONSTRAINT df_fe_err_etapa DEFAULT '',
+        sucursal             int           NOT NULL CONSTRAINT df_fe_err_suc DEFAULT -1,
+        casos                int           NOT NULL,
+        ultimo               datetime2(3)  NULL,
+        CONSTRAINT pk_fe_error_dia PRIMARY KEY (dia, error_numero, error_procedimiento, etapa, sucursal)
+    );
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ix_fe_error_dia_dia'
+      AND object_id = OBJECT_ID(N'obs.fe_error_dia')
+)
+BEGIN
+    CREATE INDEX ix_fe_error_dia_dia ON obs.fe_error_dia (dia);
+END;
 
 -- Snapshot acotado (top 50) de ejecuciones en PROCESANDO > 30 min sin OK posterior (cero PII).
-CREATE TABLE obs.fe_bloqueo_activo (
-    log_id          bigint       NOT NULL CONSTRAINT pk_fe_bloqueo_activo PRIMARY KEY,
-    id_venta        int          NOT NULL,
-    documento       varchar(255) NOT NULL,
-    sucursal        int          NULL,
-    etapa           varchar(60)  NOT NULL,
-    fecha_inicio    datetime2(3) NOT NULL,
-    min_en_proceso  int          NOT NULL,
-    es_zombi        bit          NOT NULL, -- 0 = reciente (<= 24 h), 1 = histórico (> 24 h)
-    actualizado     datetime2(3) NOT NULL CONSTRAINT df_fe_bloq_act DEFAULT SYSDATETIME()
-);
+IF OBJECT_ID(N'obs.fe_bloqueo_activo', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.fe_bloqueo_activo (
+        log_id          bigint       NOT NULL CONSTRAINT pk_fe_bloqueo_activo PRIMARY KEY,
+        id_venta        int          NOT NULL,
+        documento       varchar(255) NOT NULL,
+        sucursal        int          NULL,
+        etapa           varchar(60)  NOT NULL,
+        fecha_inicio    datetime2(3) NOT NULL,
+        min_en_proceso  int          NOT NULL,
+        es_zombi        bit          NOT NULL, -- 0 = reciente (<= 24 h), 1 = histórico (> 24 h)
+        actualizado     datetime2(3) NOT NULL CONSTRAINT df_fe_bloq_act DEFAULT SYSDATETIME()
+    );
+END;
 
 -- Snapshot del estado del worker FE + configuración de automatización.
-CREATE TABLE obs.fe_worker_estado (
-    worker_id        int          NOT NULL CONSTRAINT pk_fe_worker_estado PRIMARY KEY,
-    estado           varchar(30)  NOT NULL,
-    ultimo_contacto  datetime2(3) NULL,
-    min_sin_latido   int          NULL,
-    trabajo_id       int          NULL,
-    spid             int          NULL,
-    diario_activo    bit          NOT NULL CONSTRAINT df_fe_wrk_diario DEFAULT 0,
-    diario_hora      char(5)      NULL,
-    actualizado      datetime2(3) NOT NULL CONSTRAINT df_fe_wrk_act DEFAULT SYSDATETIME()
-);
+IF OBJECT_ID(N'obs.fe_worker_estado', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.fe_worker_estado (
+        worker_id        int          NOT NULL CONSTRAINT pk_fe_worker_estado PRIMARY KEY,
+        estado           varchar(30)  NOT NULL,
+        ultimo_contacto  datetime2(3) NULL,
+        min_sin_latido   int          NULL,
+        trabajo_id       int          NULL,
+        spid             int          NULL,
+        diario_activo    bit          NOT NULL CONSTRAINT df_fe_wrk_diario DEFAULT 0,
+        diario_hora      char(5)      NULL,
+        actualizado      datetime2(3) NOT NULL CONSTRAINT df_fe_wrk_act DEFAULT SYSDATETIME()
+    );
+END;
 
 -- Solo cargas activas (FE_Carga.Activa = 1). nvarchar(150) alineado a FE_Portal real.
-CREATE TABLE obs.fe_portal_dia (
-    dia            date           NOT NULL,
-    estado         nvarchar(150)  NOT NULL,
-    procesamiento  nvarchar(150)  NOT NULL,
-    casos          int            NOT NULL,
-    importe        decimal(18,2)  NOT NULL CONSTRAINT df_fe_portal_imp DEFAULT 0,
-    ultimo         date           NULL,
-    CONSTRAINT pk_fe_portal_dia PRIMARY KEY (dia, estado, procesamiento)
-);
+IF OBJECT_ID(N'obs.fe_portal_dia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.fe_portal_dia (
+        dia            date           NOT NULL,
+        estado         nvarchar(150)  NOT NULL,
+        procesamiento  nvarchar(150)  NOT NULL,
+        casos          int            NOT NULL,
+        importe        decimal(18,2)  NOT NULL CONSTRAINT df_fe_portal_imp DEFAULT 0,
+        ultimo         date           NULL,
+        CONSTRAINT pk_fe_portal_dia PRIMARY KEY (dia, estado, procesamiento)
+    );
+END;
 
-CREATE TABLE obs.fe_incidencia (
-    dia            date           NOT NULL,
-    firma_hash     char(64)       NOT NULL,
-    firma          nvarchar(200)  NOT NULL,
-    estado         nvarchar(150)  NOT NULL,
-    procesamiento  nvarchar(150)  NOT NULL,
-    casos          int            NOT NULL,
-    importe        decimal(18,2)  NOT NULL CONSTRAINT df_fe_inc_imp DEFAULT 0,
-    CONSTRAINT pk_fe_incidencia PRIMARY KEY (dia, firma_hash)
-);
-CREATE INDEX ix_fe_incidencia_firma ON obs.fe_incidencia (firma_hash, dia);
+IF OBJECT_ID(N'obs.fe_incidencia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.fe_incidencia (
+        dia            date           NOT NULL,
+        firma_hash     char(64)       NOT NULL,
+        firma          nvarchar(200)  NOT NULL,
+        estado         nvarchar(150)  NOT NULL,
+        procesamiento  nvarchar(150)  NOT NULL,
+        casos          int            NOT NULL,
+        importe        decimal(18,2)  NOT NULL CONSTRAINT df_fe_inc_imp DEFAULT 0,
+        CONSTRAINT pk_fe_incidencia PRIMARY KEY (dia, firma_hash)
+    );
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ix_fe_incidencia_firma'
+      AND object_id = OBJECT_ID(N'obs.fe_incidencia')
+)
+BEGIN
+    CREATE INDEX ix_fe_incidencia_firma ON obs.fe_incidencia (firma_hash, dia);
+END;
 
-CREATE TABLE obs.fe_reenvio_dia (
-    dia       date        NOT NULL,
-    estado    varchar(30) NOT NULL,
-    casos     int         NOT NULL,
-    seg_prom  int         NULL,
-    CONSTRAINT pk_fe_reenvio_dia PRIMARY KEY (dia, estado)
-);
+IF OBJECT_ID(N'obs.fe_reenvio_dia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.fe_reenvio_dia (
+        dia       date        NOT NULL,
+        estado    varchar(30) NOT NULL,
+        casos     int         NOT NULL,
+        seg_prom  int         NULL,
+        CONSTRAINT pk_fe_reenvio_dia PRIMARY KEY (dia, estado)
+    );
+END;
 
 -- -----------------------------------------------------------------------------
 -- Hechos SUNAT
 -- -----------------------------------------------------------------------------
-CREATE TABLE obs.sunat_uso_dia (
-    dia           date         NOT NULL, -- fecha en America/Lima (convertida desde UTC)
-    ruta          varchar(200) NOT NULL,
-    metodo        varchar(10)  NOT NULL,
-    codigo        smallint     NOT NULL,
-    llamadas      int          NOT NULL,
-    limitadas     int          NOT NULL CONSTRAINT df_uso_lim DEFAULT 0,
-    ms_suma       bigint       NOT NULL CONSTRAINT df_uso_ms_suma DEFAULT 0,
-    con_duracion  int          NOT NULL CONSTRAINT df_uso_con_dur DEFAULT 0,
-    ms_prom       int          NULL,
-    CONSTRAINT pk_sunat_uso_dia PRIMARY KEY (dia, ruta, metodo, codigo)
-);
+IF OBJECT_ID(N'obs.sunat_uso_dia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.sunat_uso_dia (
+        dia           date         NOT NULL, -- fecha en America/Lima (convertida desde UTC)
+        ruta          varchar(200) NOT NULL,
+        metodo        varchar(10)  NOT NULL,
+        codigo        smallint     NOT NULL,
+        llamadas      int          NOT NULL,
+        limitadas     int          NOT NULL CONSTRAINT df_uso_lim DEFAULT 0,
+        ms_suma       bigint       NOT NULL CONSTRAINT df_uso_ms_suma DEFAULT 0,
+        con_duracion  int          NOT NULL CONSTRAINT df_uso_con_dur DEFAULT 0,
+        ms_prom       int          NULL,
+        CONSTRAINT pk_sunat_uso_dia PRIMARY KEY (dia, ruta, metodo, codigo)
+    );
+END;
 
-CREATE TABLE obs.sunat_trabajo (
-    trabajo_id         bigint        NOT NULL CONSTRAINT pk_sunat_trabajo PRIMARY KEY,
-    correlation_id     varchar(64)   NULL,
-    aplicacion_origen  varchar(100)  NULL,
-    estado             varchar(30)   NOT NULL,
-    total              int           NULL,
-    procesados         int           NULL,
-    exitosos           int           NULL,
-    errores            int           NULL,
-    solicitado         datetime2(3)  NULL,
-    inicio             datetime2(3)  NULL,
-    fin                datetime2(3)  NULL
-);
-CREATE INDEX ix_sunat_trabajo_estado ON obs.sunat_trabajo (estado, solicitado DESC);
+IF OBJECT_ID(N'obs.sunat_trabajo', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.sunat_trabajo (
+        trabajo_id         bigint        NOT NULL CONSTRAINT pk_sunat_trabajo PRIMARY KEY,
+        correlation_id     varchar(64)   NULL,
+        aplicacion_origen  varchar(100)  NULL,
+        estado             varchar(30)   NOT NULL,
+        total              int           NULL,
+        procesados         int           NULL,
+        exitosos           int           NULL,
+        errores            int           NULL,
+        solicitado         datetime2(3)  NULL,
+        inicio             datetime2(3)  NULL,
+        fin                datetime2(3)  NULL
+    );
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ix_sunat_trabajo_estado'
+      AND object_id = OBJECT_ID(N'obs.sunat_trabajo')
+)
+BEGIN
+    CREATE INDEX ix_sunat_trabajo_estado ON obs.sunat_trabajo (estado, solicitado DESC);
+END;
 
 -- Causa raíz diaria de documentos fallidos (SunatApiTrabajoDetalle.ErrorTipo).
-CREATE TABLE obs.sunat_error_dia (
-    dia         date        NOT NULL,
-    error_tipo  varchar(50) NOT NULL,
-    casos       int         NOT NULL,
-    CONSTRAINT pk_sunat_error_dia PRIMARY KEY (dia, error_tipo)
-);
+IF OBJECT_ID(N'obs.sunat_error_dia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.sunat_error_dia (
+        dia         date        NOT NULL,
+        error_tipo  varchar(50) NOT NULL,
+        casos       int         NOT NULL,
+        CONSTRAINT pk_sunat_error_dia PRIMARY KEY (dia, error_tipo)
+    );
+END;
 
 -- -----------------------------------------------------------------------------
 -- Hechos Libros / SIRE (P1; resumen en Torre P0)
 -- -----------------------------------------------------------------------------
-CREATE TABLE obs.libro_ple (
-    id_log      int          NOT NULL CONSTRAINT pk_libro_ple PRIMARY KEY,
-    tipo        varchar(20)  NOT NULL,
-    estado      varchar(50)  NOT NULL, -- alineado a LogGeneracionPLE.Estado varchar(50)
-    inicio      datetime2(3) NULL,
-    termino     datetime2(3) NULL,
-    duracion_s  int          NULL
-);
+IF OBJECT_ID(N'obs.libro_ple', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.libro_ple (
+        id_log      int          NOT NULL CONSTRAINT pk_libro_ple PRIMARY KEY,
+        tipo        varchar(20)  NOT NULL,
+        estado      varchar(50)  NOT NULL, -- alineado a LogGeneracionPLE.Estado varchar(50)
+        inicio      datetime2(3) NULL,
+        termino     datetime2(3) NULL,
+        duracion_s  int          NULL
+    );
+END;
 
-CREATE TABLE obs.sire_carga (
-    id_carga     int           NOT NULL CONSTRAINT pk_sire_carga PRIMARY KEY,
-    tipo         nvarchar(50)  NOT NULL, -- alineado a SIRE_ControlCargas.TipoCarga nvarchar(50)
-    periodo      varchar(6)    NULL,     -- AAAAMM (nullable si MesPeriodo/AnioPeriodo es NULL)
-    estado       nvarchar(50)  NOT NULL, -- alineado a EstadoCarga nvarchar(50) (soporta 'Éxito')
-    procesados   int           NULL,
-    con_errores  int           NULL,
-    fecha_carga  datetime2(3)  NULL,
-    mensaje      nvarchar(400) NULL
-);
+IF OBJECT_ID(N'obs.sire_carga', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.sire_carga (
+        id_carga     int           NOT NULL CONSTRAINT pk_sire_carga PRIMARY KEY,
+        tipo         nvarchar(50)  NOT NULL, -- alineado a SIRE_ControlCargas.TipoCarga nvarchar(50)
+        periodo      varchar(6)    NULL,     -- AAAAMM (nullable si MesPeriodo/AnioPeriodo es NULL)
+        estado       nvarchar(50)  NOT NULL, -- alineado a EstadoCarga nvarchar(50) (soporta 'Éxito')
+        procesados   int           NULL,
+        con_errores  int           NULL,
+        fecha_carga  datetime2(3)  NULL,
+        mensaje      nvarchar(400) NULL
+    );
+END;
 
 -- -----------------------------------------------------------------------------
 -- Hechos POS / Integración (PU_SynerPOS)
 -- -----------------------------------------------------------------------------
-CREATE TABLE obs.pos_evento_backlog (
-    dia          date         NOT NULL, -- snapshot diario para ver tendencia (crece vs drena)
-    tipo         char(1)      NOT NULL,
-    pendientes   int          NOT NULL,
-    mas_antiguo  datetime2(3) NULL,
-    dias_max     int          NULL,
-    CONSTRAINT pk_pos_evento_backlog PRIMARY KEY (dia, tipo)
-);
+IF OBJECT_ID(N'obs.pos_evento_backlog', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.pos_evento_backlog (
+        dia          date         NOT NULL, -- snapshot diario para ver tendencia (crece vs drena)
+        tipo         char(1)      NOT NULL,
+        pendientes   int          NOT NULL,
+        mas_antiguo  datetime2(3) NULL,
+        dias_max     int          NULL,
+        CONSTRAINT pk_pos_evento_backlog PRIMARY KEY (dia, tipo)
+    );
+END;
 
-CREATE TABLE obs.pos_envio_dia (
-    dia          date           NOT NULL,
-    sucursal     varchar(10)    NOT NULL CONSTRAINT df_pos_suc DEFAULT 'ND',
-    no_enviados  int            NOT NULL, -- líneas
-    documentos   int            NOT NULL CONSTRAINT df_pos_docs DEFAULT 0, -- COUNT(DISTINCT SerieNumero)
-    importe      decimal(18,2)  NOT NULL CONSTRAINT df_pos_imp  DEFAULT 0, -- SUM(CrossTotal)
-    CONSTRAINT pk_pos_envio_dia PRIMARY KEY (dia, sucursal)
-);
+IF OBJECT_ID(N'obs.pos_envio_dia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.pos_envio_dia (
+        dia          date           NOT NULL,
+        sucursal     varchar(10)    NOT NULL CONSTRAINT df_pos_suc DEFAULT 'ND',
+        no_enviados  int            NOT NULL, -- líneas
+        documentos   int            NOT NULL CONSTRAINT df_pos_docs DEFAULT 0, -- COUNT(DISTINCT SerieNumero)
+        importe      decimal(18,2)  NOT NULL CONSTRAINT df_pos_imp  DEFAULT 0, -- SUM(CrossTotal)
+        CONSTRAINT pk_pos_envio_dia PRIMARY KEY (dia, sucursal)
+    );
+END;
 
-CREATE TABLE obs.pos_firma (
-    dia         date          NOT NULL,
-    firma_hash  char(64)      NOT NULL,
-    firma       nvarchar(200) NOT NULL,
-    tipo        varchar(40)   NULL,
-    eventos     int           NOT NULL,
-    primera     datetime2(3)  NULL,
-    ultima      datetime2(3)  NULL,
-    CONSTRAINT pk_pos_firma PRIMARY KEY (dia, firma_hash)
-);
+IF OBJECT_ID(N'obs.pos_firma', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.pos_firma (
+        dia         date          NOT NULL,
+        firma_hash  char(64)      NOT NULL,
+        firma       nvarchar(200) NOT NULL,
+        tipo        varchar(40)   NULL,
+        eventos     int           NOT NULL,
+        primera     datetime2(3)  NULL,
+        ultima      datetime2(3)  NULL,
+        CONSTRAINT pk_pos_firma PRIMARY KEY (dia, firma_hash)
+    );
+END;
 
 -- -----------------------------------------------------------------------------
 -- Hechos Almacén (Rmand2 — P1)
 -- -----------------------------------------------------------------------------
-CREATE TABLE obs.almacen_lote_dia (
-    dia           date        NOT NULL,
-    estado        varchar(50) NOT NULL, -- alineado a entradaLote.estado varchar(50)
-    lotes         int         NOT NULL,
-    venc_pre2000  int         NOT NULL,
-    venc_lejanos  int         NOT NULL,
-    venc_nulos    int         NOT NULL,
-    CONSTRAINT pk_almacen_lote_dia PRIMARY KEY (dia, estado)
-);
+IF OBJECT_ID(N'obs.almacen_lote_dia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.almacen_lote_dia (
+        dia           date        NOT NULL,
+        estado        varchar(50) NOT NULL, -- alineado a entradaLote.estado varchar(50)
+        lotes         int         NOT NULL,
+        venc_pre2000  int         NOT NULL,
+        venc_lejanos  int         NOT NULL,
+        venc_nulos    int         NOT NULL,
+        CONSTRAINT pk_almacen_lote_dia PRIMARY KEY (dia, estado)
+    );
+END;
 
-CREATE TABLE obs.acceso_login_dia (
-    dia       date NOT NULL CONSTRAINT pk_acceso_login_dia PRIMARY KEY,
-    intentos  int  NOT NULL,
-    fallos    int  NOT NULL
-);
+IF OBJECT_ID(N'obs.acceso_login_dia', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.acceso_login_dia (
+        dia       date NOT NULL CONSTRAINT pk_acceso_login_dia PRIMARY KEY,
+        intentos  int  NOT NULL,
+        fallos    int  NOT NULL
+    );
+END;
 
 -- -----------------------------------------------------------------------------
 -- Frescura (con salud ETL integrada) y Alertas (con MTTR y valor actual)
 -- -----------------------------------------------------------------------------
-CREATE TABLE obs.frescura (
-    fuente         sysname      NOT NULL CONSTRAINT pk_frescura PRIMARY KEY,
-    proceso_etl    sysname      NOT NULL,
-    ultimo         datetime2(3) NULL, -- siempre en America/Lima
-    lag_min        int          NULL,
-    umbral_min     int          NOT NULL,
-    estado         varchar(10)  NOT NULL, -- ok | atrasado | sin_dato
-    etl_estado     varchar(12)  NULL,     -- OK | ERROR | DEGRADADA
-    etl_ultimo_ok  datetime2(3) NULL,
-    actualizado    datetime2(3) NOT NULL CONSTRAINT df_frescura_act DEFAULT SYSDATETIME()
-);
+IF OBJECT_ID(N'obs.frescura', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.frescura (
+        fuente         sysname      NOT NULL CONSTRAINT pk_frescura PRIMARY KEY,
+        proceso_etl    sysname      NOT NULL,
+        ultimo         datetime2(3) NULL, -- siempre en America/Lima
+        lag_min        int          NULL,
+        umbral_min     int          NOT NULL,
+        estado         varchar(10)  NOT NULL, -- ok | atrasado | sin_dato
+        etl_estado     varchar(12)  NULL,     -- OK | ERROR | DEGRADADA
+        etl_ultimo_ok  datetime2(3) NULL,
+        actualizado    datetime2(3) NOT NULL CONSTRAINT df_frescura_act DEFAULT SYSDATETIME()
+    );
+END;
 
-CREATE TABLE obs.alerta_evento (
-    id                bigint IDENTITY(1,1) NOT NULL CONSTRAINT pk_alerta_evento PRIMARY KEY,
-    clave             varchar(60)   NOT NULL,
-    severidad         varchar(10)   NOT NULL,
-    valor_actual      nvarchar(120) NULL,
-    mensaje           nvarchar(500) NOT NULL,
-    primera           datetime2(3)  NOT NULL CONSTRAINT df_alerta_prim DEFAULT SYSDATETIME(),
-    ultima            datetime2(3)  NOT NULL CONSTRAINT df_alerta_ult DEFAULT SYSDATETIME(),
-    resuelta_en       datetime2(3)  NULL, -- separada de ultima para medir MTTR exacto
-    veces             int           NOT NULL CONSTRAINT df_alerta_veces DEFAULT 1,
-    estado            varchar(12)   NOT NULL CONSTRAINT df_alerta_estado DEFAULT 'abierta',
-    notificada        datetime2(3)  NULL,
-    silenciada_hasta  datetime2(3)  NULL
-);
-CREATE UNIQUE INDEX ux_alerta_abierta
-    ON obs.alerta_evento (clave) WHERE estado = 'abierta';
-CREATE INDEX ix_alerta_evento_estado_primera
-    ON obs.alerta_evento (estado, primera DESC);
+IF OBJECT_ID(N'obs.alerta_evento', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.alerta_evento (
+        id                bigint IDENTITY(1,1) NOT NULL CONSTRAINT pk_alerta_evento PRIMARY KEY,
+        clave             varchar(60)   NOT NULL,
+        severidad         varchar(10)   NOT NULL,
+        valor_actual      nvarchar(120) NULL,
+        mensaje           nvarchar(500) NOT NULL,
+        primera           datetime2(3)  NOT NULL CONSTRAINT df_alerta_prim DEFAULT SYSDATETIME(),
+        ultima            datetime2(3)  NOT NULL CONSTRAINT df_alerta_ult DEFAULT SYSDATETIME(),
+        resuelta_en       datetime2(3)  NULL, -- separada de ultima para medir MTTR exacto
+        veces             int           NOT NULL CONSTRAINT df_alerta_veces DEFAULT 1,
+        estado            varchar(12)   NOT NULL CONSTRAINT df_alerta_estado DEFAULT 'abierta',
+        notificada        datetime2(3)  NULL,
+        silenciada_hasta  datetime2(3)  NULL
+    );
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ux_alerta_abierta'
+      AND object_id = OBJECT_ID(N'obs.alerta_evento')
+)
+BEGIN
+    CREATE UNIQUE INDEX ux_alerta_abierta ON obs.alerta_evento (clave) WHERE estado = 'abierta';
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ix_alerta_evento_estado_primera'
+      AND object_id = OBJECT_ID(N'obs.alerta_evento')
+)
+BEGIN
+    CREATE INDEX ix_alerta_evento_estado_primera ON obs.alerta_evento (estado, primera DESC);
+END;
 GO
 
 -- -----------------------------------------------------------------------------
@@ -622,21 +755,623 @@ END;
 GO
 
 -- -----------------------------------------------------------------------------
--- ETL del resto (especificación, mismo patrón TRY/CATCH + watermark + MERGE)
---
--- | proceso          | origen                                     | clave delta       | re-ventana / nota         |
--- |------------------|--------------------------------------------|-------------------|---------------------------|
--- | fe_reenvio       | PUnidas.dbo.FE_Reenvio                     | (dia, estado)     | 7 días                    |
--- | sunat_uso        | PUnidas.dbo.SunatApiUsoHttp                | (dia,ruta,met,cod)| 2 días (UTC→Lima)         |
--- | sunat_trabajo    | PUnidas.dbo.SunatApiTrabajo + Detalle      | TrabajoID / dia   | 2 días (+ sunat_error_dia)|
--- | libro_ple        | PUnidas.dbo.LogGeneracionPLE               | IdLog             | 7 días (P1)               |
--- | sire_carga       | PUnidas.dbo.SIRE_ControlCargas             | IdCarga           | 30 días (P1)              |
--- | pos_backlog      | 172.0.2.162.PU_SynerPOS.dbo.EventoD        | (dia, tipo)       | snapshot diario           |
--- | pos_envio        | 172.0.2.162.PU_SynerPOS.dbo.MovSynerPos    | (dia, sucursal)   | 7 días (+ docs, importe)  |
--- | pos_firma        | 172.0.2.162.PU_SynerPOS.dbo.SynerLogPU     | (dia, firma_hash) | 2 días (delta por id)     |
--- | almacen_lote     | Rmand2.dbo.entradaLote                     | (dia, estado)     | snapshot diario (P1)      |
--- | acceso_login     | Rmand2.dbo.LoginAttempt                    | (dia)             | 2 días (P1)               |
+-- ETL FE Reenvío (K05): reenvíos y revisiones manuales por día y estado (7 días)
 -- -----------------------------------------------------------------------------
+CREATE OR ALTER PROCEDURE obs.sp_refresh_fe_reenvio
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @inicio datetime2(3) = SYSDATETIME();
+    DECLARE @desde date = COALESCE(
+        (SELECT CAST(DATEADD(DAY, -7, ultima_fecha) AS date) FROM obs.watermark WHERE fuente = 'fe_reenvio'),
+        CAST(DATEADD(DAY, -120, SYSDATETIME()) AS date));
+
+    BEGIN TRY
+        ;WITH origen AS (
+            SELECT CAST(r.Creado AS date) AS dia,
+                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(r.Estado)), ''), 'SIN_ESTADO'), 30) AS estado,
+                   CASE WHEN r.Inicio IS NOT NULL
+                        THEN DATEDIFF(SECOND, r.Inicio, ISNULL(r.Fin, SYSDATETIME()))
+                   END AS seg
+            FROM PUnidas.dbo.FE_Reenvio r
+            WHERE r.Creado >= @desde
+        ), agr AS (
+            SELECT dia,
+                   estado,
+                   CAST(COUNT_BIG(*) AS int) AS casos,
+                   CAST(AVG(CAST(seg AS bigint)) AS int) AS seg_prom
+            FROM origen
+            GROUP BY dia, estado
+        )
+        MERGE obs.fe_reenvio_dia AS dst
+        USING agr AS src
+           ON dst.dia = src.dia AND dst.estado = src.estado
+        WHEN MATCHED THEN UPDATE SET
+             casos = src.casos,
+             seg_prom = src.seg_prom
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (dia, estado, casos, seg_prom)
+             VALUES (src.dia, src.estado, src.casos, src.seg_prom)
+        WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde THEN DELETE;
+
+        DECLARE @filas int = @@ROWCOUNT;
+
+        MERGE obs.watermark AS w
+        USING (SELECT 'fe_reenvio' AS fuente) AS s ON w.fuente = s.fuente
+        WHEN MATCHED THEN UPDATE SET ultima_fecha = CAST(SYSDATETIME() AS date), actualizado = SYSDATETIME()
+        WHEN NOT MATCHED THEN INSERT (fuente, ultima_fecha) VALUES (s.fuente, CAST(SYSDATETIME() AS date));
+
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, filas, estado)
+        VALUES ('fe_reenvio', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas, 'OK');
+    END TRY
+    BEGIN CATCH
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
+        VALUES ('fe_reenvio', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
+        THROW;
+    END CATCH
+END;
+GO
+
+-- -----------------------------------------------------------------------------
+-- ETL SUNAT (K06 + K07):
+--   * sunat_uso_dia: ventana 2 días en Lima, convertida a límites UTC.
+--   * sunat_trabajo + sunat_error_dia: ventana 2 días por FechaSolicitud.
+-- -----------------------------------------------------------------------------
+CREATE OR ALTER PROCEDURE obs.sp_refresh_sunat
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @inicio datetime2(3) = SYSDATETIME();
+    DECLARE @hoy date = CAST(SYSDATETIME() AS date);
+    DECLARE @hasta date = DATEADD(DAY, 1, @hoy);
+    DECLARE @desde date = COALESCE(
+        (SELECT CAST(DATEADD(DAY, -2, ultima_fecha) AS date) FROM obs.watermark WHERE fuente = 'sunat_uso'),
+        DATEADD(DAY, -2, @hoy));
+    DECLARE @desde_trab date = COALESCE(
+        (SELECT CAST(DATEADD(DAY, -2, ultima_fecha) AS date) FROM obs.watermark WHERE fuente = 'sunat_trabajo'),
+        DATEADD(DAY, -2, @hoy));
+    DECLARE @desde_utc datetime2(3) = CAST(
+        (CAST(@desde AS datetime2(3)) AT TIME ZONE 'SA Pacific Standard Time' AT TIME ZONE 'UTC') AS datetime2(3));
+    DECLARE @hasta_utc datetime2(3) = CAST(
+        (CAST(@hasta AS datetime2(3)) AT TIME ZONE 'SA Pacific Standard Time' AT TIME ZONE 'UTC') AS datetime2(3));
+    DECLARE @filas_uso int = 0;
+    DECLARE @filas_trabajo int = 0;
+
+    BEGIN TRY
+        -- 1) Uso HTTP por día Lima, ruta, método y código HTTP
+        ;WITH uso AS (
+            SELECT CAST(
+                       (FechaSolicitudUtc AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time')
+                       AS date) AS dia,
+                   LEFT(ISNULL(Ruta, ''), 200) AS ruta,
+                   LEFT(ISNULL(MetodoHTTP, ''), 10) AS metodo,
+                   CAST(ISNULL(CodigoHTTP, 0) AS smallint) AS codigo,
+                   CAST(COUNT_BIG(*) AS int) AS llamadas,
+                   CAST(SUM(CASE WHEN FueLimitada = 1 THEN 1 ELSE 0 END) AS int) AS limitadas,
+                   SUM(CASE WHEN DuracionMs IS NOT NULL THEN CAST(DuracionMs AS bigint) ELSE 0 END) AS ms_suma,
+                   CAST(SUM(CASE WHEN DuracionMs IS NOT NULL THEN 1 ELSE 0 END) AS int) AS con_duracion,
+                   CAST(AVG(CAST(DuracionMs AS bigint)) AS int) AS ms_prom
+            FROM PUnidas.dbo.SunatApiUsoHttp
+            WHERE FechaSolicitudUtc >= @desde_utc
+              AND FechaSolicitudUtc <  @hasta_utc
+            GROUP BY CAST(
+                         (FechaSolicitudUtc AT TIME ZONE 'UTC' AT TIME ZONE 'SA Pacific Standard Time')
+                         AS date),
+                     LEFT(ISNULL(Ruta, ''), 200),
+                     LEFT(ISNULL(MetodoHTTP, ''), 10),
+                     CAST(ISNULL(CodigoHTTP, 0) AS smallint)
+        )
+        MERGE obs.sunat_uso_dia AS dst
+        USING uso AS src
+           ON dst.dia = src.dia
+          AND dst.ruta = src.ruta
+          AND dst.metodo = src.metodo
+          AND dst.codigo = src.codigo
+        WHEN MATCHED THEN UPDATE SET
+             llamadas = src.llamadas,
+             limitadas = src.limitadas,
+             ms_suma = src.ms_suma,
+             con_duracion = src.con_duracion,
+             ms_prom = src.ms_prom
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (dia, ruta, metodo, codigo, llamadas, limitadas, ms_suma, con_duracion, ms_prom)
+             VALUES (src.dia, src.ruta, src.metodo, src.codigo, src.llamadas,
+                     src.limitadas, src.ms_suma, src.con_duracion, src.ms_prom)
+        WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde AND dst.dia < @hasta THEN DELETE;
+        SET @filas_uso = @@ROWCOUNT;
+
+        -- 2) Trabajos SUNAT (clave TrabajoID)
+        ;WITH trabajos AS (
+            SELECT t.TrabajoID AS trabajo_id,
+                   LEFT(NULLIF(LTRIM(RTRIM(t.CorrelationID)), ''), 64) AS correlation_id,
+                   LEFT(NULLIF(LTRIM(RTRIM(t.AplicacionOrigen)), ''), 100) AS aplicacion_origen,
+                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(t.Estado)), ''), 'DESCONOCIDO'), 30) AS estado,
+                   TRY_CONVERT(int, t.Total) AS total,
+                   TRY_CONVERT(int, t.Procesados) AS procesados,
+                   TRY_CONVERT(int, t.Exitosos) AS exitosos,
+                   TRY_CONVERT(int, t.Errores) AS errores,
+                   TRY_CONVERT(datetime2(3), t.FechaSolicitud) AS solicitado,
+                   TRY_CONVERT(datetime2(3), t.FechaInicio) AS inicio,
+                   TRY_CONVERT(datetime2(3), t.FechaFin) AS fin
+            FROM PUnidas.dbo.SunatApiTrabajo t
+            WHERE t.FechaSolicitud >= @desde_trab
+              AND t.FechaSolicitud <  @hasta
+        )
+        MERGE obs.sunat_trabajo AS dst
+        USING trabajos AS src
+           ON dst.trabajo_id = src.trabajo_id
+        WHEN MATCHED THEN UPDATE SET
+             correlation_id = src.correlation_id,
+             aplicacion_origen = src.aplicacion_origen,
+             estado = src.estado,
+             total = src.total,
+             procesados = src.procesados,
+             exitosos = src.exitosos,
+             errores = src.errores,
+             solicitado = src.solicitado,
+             inicio = src.inicio,
+             fin = src.fin
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (trabajo_id, correlation_id, aplicacion_origen, estado, total,
+              procesados, exitosos, errores, solicitado, inicio, fin)
+             VALUES (src.trabajo_id, src.correlation_id, src.aplicacion_origen, src.estado,
+                     src.total, src.procesados, src.exitosos, src.errores,
+                     src.solicitado, src.inicio, src.fin);
+        SET @filas_trabajo = @@ROWCOUNT;
+
+        -- 3) Causa raíz diaria de documentos fallidos (ErrorTipo)
+        ;WITH errores AS (
+            SELECT CAST(t.FechaSolicitud AS date) AS dia,
+                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(CAST(d.ErrorTipo AS varchar(50)))), ''), 'SIN_CLASIFICAR'), 50) AS error_tipo,
+                   CAST(COUNT_BIG(*) AS int) AS casos
+            FROM PUnidas.dbo.SunatApiTrabajoDetalle d
+            JOIN PUnidas.dbo.SunatApiTrabajo t ON t.TrabajoID = d.TrabajoID
+            WHERE (d.Estado <> 'OK' OR d.ErrorTipo IS NOT NULL)
+              AND t.FechaSolicitud >= @desde_trab
+              AND t.FechaSolicitud <  @hasta
+            GROUP BY CAST(t.FechaSolicitud AS date),
+                     LEFT(ISNULL(NULLIF(LTRIM(RTRIM(CAST(d.ErrorTipo AS varchar(50)))), ''), 'SIN_CLASIFICAR'), 50)
+        )
+        MERGE obs.sunat_error_dia AS dst
+        USING errores AS src
+           ON dst.dia = src.dia AND dst.error_tipo = src.error_tipo
+        WHEN MATCHED THEN UPDATE SET casos = src.casos
+        WHEN NOT MATCHED BY TARGET THEN INSERT (dia, error_tipo, casos)
+             VALUES (src.dia, src.error_tipo, src.casos)
+        WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde_trab AND dst.dia < @hasta THEN DELETE;
+        SET @filas_trabajo = @filas_trabajo + @@ROWCOUNT;
+
+        MERGE obs.watermark AS w
+        USING (SELECT 'sunat_uso' AS fuente UNION ALL SELECT 'sunat_trabajo') AS s
+           ON w.fuente = s.fuente
+        WHEN MATCHED THEN UPDATE SET ultima_fecha = @hoy, actualizado = SYSDATETIME()
+        WHEN NOT MATCHED THEN INSERT (fuente, ultima_fecha) VALUES (s.fuente, @hoy);
+
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, filas, estado)
+        VALUES ('sunat_uso', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas_uso, 'OK');
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, filas, estado)
+        VALUES ('sunat_trabajo', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas_trabajo, 'OK');
+    END TRY
+    BEGIN CATCH
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
+        VALUES ('sunat_uso', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
+        VALUES ('sunat_trabajo', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
+        THROW;
+    END CATCH
+END;
+GO
+
+-- -----------------------------------------------------------------------------
+-- ETL POS / Integración (K09): backlog EventoD, no enviados MovSynerPos y
+-- firmas SynerLogPU. Cada bloque aísla el linked server para que un fallo
+-- puntual no impida cargar los otros hechos.
+-- -----------------------------------------------------------------------------
+CREATE OR ALTER PROCEDURE obs.sp_refresh_pos
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @hoy date = CAST(SYSDATETIME() AS date);
+    DECLARE @hasta date = DATEADD(DAY, 1, @hoy);
+    DECLARE @inicio datetime2(3);
+    DECLARE @filas int;
+    DECLARE @desde_envio date;
+    DECLARE @desde_firma datetime2(3);
+    DECLARE @hasta_firma datetime2(3) = CAST(@hasta AS datetime2(3));
+
+    -- 1) Snapshot diario del backlog EventoD
+    SET @inicio = SYSDATETIME();
+    BEGIN TRY
+        ;WITH snap AS (
+            SELECT @hoy AS dia,
+                   CAST(ISNULL(Tipo, '?') AS char(1)) AS tipo,
+                   CAST(COUNT_BIG(*) AS int) AS pendientes,
+                   MIN(FechaHoraS) AS mas_antiguo,
+                   DATEDIFF(DAY, MIN(FechaHoraS), SYSDATETIME()) AS dias_max
+            FROM [172.0.2.162].[PU_SynerPOS].[dbo].[EventoD]
+            WHERE Estatus = 'P'
+            GROUP BY CAST(ISNULL(Tipo, '?') AS char(1))
+        )
+        MERGE obs.pos_evento_backlog AS dst
+        USING snap AS src
+           ON dst.dia = src.dia AND dst.tipo = src.tipo
+        WHEN MATCHED THEN UPDATE SET
+             pendientes = src.pendientes,
+             mas_antiguo = src.mas_antiguo,
+             dias_max = src.dias_max
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (dia, tipo, pendientes, mas_antiguo, dias_max)
+             VALUES (src.dia, src.tipo, src.pendientes, src.mas_antiguo, src.dias_max)
+        WHEN NOT MATCHED BY SOURCE AND dst.dia = @hoy THEN DELETE;
+        SET @filas = @@ROWCOUNT;
+
+        MERGE obs.watermark AS w
+        USING (SELECT 'pos_backlog' AS fuente) AS s ON w.fuente = s.fuente
+        WHEN MATCHED THEN UPDATE SET ultima_fecha = @hoy, actualizado = SYSDATETIME()
+        WHEN NOT MATCHED THEN INSERT (fuente, ultima_fecha) VALUES (s.fuente, @hoy);
+
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, filas, estado)
+        VALUES ('pos_backlog', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas, 'OK');
+    END TRY
+    BEGIN CATCH
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
+        VALUES ('pos_backlog', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
+    END CATCH;
+
+    -- 2) No enviados a Intelisis por día y sucursal
+    SET @inicio = SYSDATETIME();
+    BEGIN TRY
+        SET @desde_envio = COALESCE(
+            (SELECT CAST(DATEADD(DAY, -7, ultima_fecha) AS date) FROM obs.watermark WHERE fuente = 'pos_envio'),
+            CAST(DATEADD(DAY, -90, SYSDATETIME()) AS date));
+
+        ;WITH base AS (
+            SELECT CAST(FechaDocumento AS date) AS dia,
+                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 'ND'), 10) AS sucursal,
+                   SerieNumero,
+                   CrossTotal
+            FROM [172.0.2.162].[PU_SynerPOS].[dbo].[MovSynerPos]
+            WHERE EnviadoIntelisis = '0'
+              AND FechaDocumento >= @desde_envio
+              AND FechaDocumento <  @hasta
+        ), envios AS (
+            SELECT dia,
+                   sucursal,
+                   CAST(COUNT_BIG(*) AS int) AS no_enviados,
+                   COUNT(DISTINCT SerieNumero) AS documentos,
+                   CAST(SUM(ISNULL(CrossTotal, 0)) AS decimal(18,2)) AS importe
+            FROM base
+            GROUP BY dia, sucursal
+        )
+        MERGE obs.pos_envio_dia AS dst
+        USING envios AS src
+           ON dst.dia = src.dia AND dst.sucursal = src.sucursal
+        WHEN MATCHED THEN UPDATE SET
+             no_enviados = src.no_enviados,
+             documentos = src.documentos,
+             importe = src.importe
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (dia, sucursal, no_enviados, documentos, importe)
+             VALUES (src.dia, src.sucursal, src.no_enviados, src.documentos, src.importe)
+        WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde_envio AND dst.dia < @hasta THEN DELETE;
+        SET @filas = @@ROWCOUNT;
+
+        MERGE obs.watermark AS w
+        USING (SELECT 'pos_envio' AS fuente) AS s ON w.fuente = s.fuente
+        WHEN MATCHED THEN UPDATE SET ultima_fecha = @hoy, actualizado = SYSDATETIME()
+        WHEN NOT MATCHED THEN INSERT (fuente, ultima_fecha) VALUES (s.fuente, @hoy);
+
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, filas, estado)
+        VALUES ('pos_envio', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas, 'OK');
+    END TRY
+    BEGIN CATCH
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
+        VALUES ('pos_envio', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
+    END CATCH;
+
+    -- 3) Firmas normalizadas de SynerLogPU (re-ventana 2 días)
+    SET @inicio = SYSDATETIME();
+    BEGIN TRY
+        SET @desde_firma = COALESCE(
+            (SELECT DATEADD(DAY, -1, CAST(ultima_fecha AS datetime2(3)))
+             FROM obs.watermark WHERE fuente = 'pos_firma'),
+            DATEADD(DAY, -2, CAST(SYSDATETIME() AS datetime2(3))));
+
+        ;WITH origen AS (
+            SELECT CAST(fecha AS date) AS dia,
+                   LEFT(CAST(COALESCE(
+                       CASE WHEN ISJSON(mensaje) = 1
+                            THEN COALESCE(JSON_VALUE(mensaje, '$[0].message'),
+                                          JSON_VALUE(mensaje, '$'))
+                       END,
+                       NULLIF(LTRIM(RTRIM(CAST(mensaje AS nvarchar(max)))), N''),
+                       N'(sin mensaje)') AS nvarchar(max)), 400) AS mensaje,
+                   NULLIF(LEFT(ISNULL(CAST(tipo AS varchar(40)), ''), 40), '') AS tipo,
+                   fecha
+            FROM [172.0.2.162].[PU_SynerPOS].[dbo].[SynerLogPU]
+            WHERE fecha >= @desde_firma
+              AND fecha <  @hasta_firma
+        ), norm AS (
+            SELECT dia,
+                   obs.fn_firma(mensaje) AS firma,
+                   tipo,
+                   fecha
+            FROM origen
+        ), agr AS (
+            SELECT dia,
+                   CONVERT(char(64), HASHBYTES('SHA2_256', firma), 2) AS firma_hash,
+                   MAX(firma) AS firma,
+                   MAX(tipo) AS tipo,
+                   CAST(COUNT_BIG(*) AS int) AS eventos,
+                   MIN(fecha) AS primera,
+                   MAX(fecha) AS ultima
+            FROM norm
+            GROUP BY dia, firma
+        )
+        MERGE obs.pos_firma AS dst
+        USING agr AS src
+           ON dst.dia = src.dia AND dst.firma_hash = src.firma_hash
+        WHEN MATCHED THEN UPDATE SET
+             firma = src.firma,
+             tipo = src.tipo,
+             eventos = src.eventos,
+             primera = src.primera,
+             ultima = src.ultima
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (dia, firma_hash, firma, tipo, eventos, primera, ultima)
+             VALUES (src.dia, src.firma_hash, src.firma, src.tipo, src.eventos,
+                     src.primera, src.ultima)
+        WHEN NOT MATCHED BY SOURCE
+             AND dst.dia >= CAST(@desde_firma AS date)
+             AND dst.dia <  CAST(@hasta_firma AS date) THEN DELETE;
+        SET @filas = @@ROWCOUNT;
+
+        MERGE obs.watermark AS w
+        USING (SELECT 'pos_firma' AS fuente) AS s ON w.fuente = s.fuente
+        WHEN MATCHED THEN UPDATE SET ultima_fecha = @hoy, actualizado = SYSDATETIME()
+        WHEN NOT MATCHED THEN INSERT (fuente, ultima_fecha) VALUES (s.fuente, @hoy);
+
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, filas, estado)
+        VALUES ('pos_firma', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas, 'OK');
+    END TRY
+    BEGIN CATCH
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
+        VALUES ('pos_firma', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
+    END CATCH;
+END;
+GO
+
+-- -----------------------------------------------------------------------------
+-- ETL Libros / SIRE (K08, P1):
+--   * libro_ple: re-ventana 7 días por IdLog (inicial 90 días).
+--   * sire_carga: snapshot completo (tabla pequeña; conserva cargas antiguas
+--     en Procesando para la alerta sire_estancada).
+-- -----------------------------------------------------------------------------
+CREATE OR ALTER PROCEDURE obs.sp_refresh_libros
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @hoy date = CAST(SYSDATETIME() AS date);
+    DECLARE @inicio datetime2(3);
+    DECLARE @filas int;
+    DECLARE @desde_ple date;
+
+    -- 1) LogGeneracionPLE -> obs.libro_ple
+    SET @inicio = SYSDATETIME();
+    BEGIN TRY
+        SET @desde_ple = COALESCE(
+            (SELECT CAST(DATEADD(DAY, -7, ultima_fecha) AS date) FROM obs.watermark WHERE fuente = 'libro_ple'),
+            CAST(DATEADD(DAY, -90, SYSDATETIME()) AS date));
+
+        ;WITH ple AS (
+            SELECT CAST(IdLog AS int) AS id_log,
+                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(CAST(Tipo AS varchar(20)))), ''), 'ND'), 20) AS tipo,
+                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(CAST(Estado AS varchar(50)))), ''), 'ND'), 50) AS estado,
+                   CAST(FechaInicio AS datetime2(3)) AS inicio,
+                   CAST(FechaTermino AS datetime2(3)) AS termino,
+                   CASE WHEN FechaInicio IS NOT NULL AND FechaTermino IS NOT NULL
+                        THEN DATEDIFF(SECOND, FechaInicio, FechaTermino) END AS duracion_s
+            FROM PUnidas.dbo.LogGeneracionPLE
+            WHERE FechaInicio >= @desde_ple
+        )
+        MERGE obs.libro_ple AS dst
+        USING ple AS src
+           ON dst.id_log = src.id_log
+        WHEN MATCHED THEN UPDATE SET
+             tipo = src.tipo,
+             estado = src.estado,
+             inicio = src.inicio,
+             termino = src.termino,
+             duracion_s = src.duracion_s
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (id_log, tipo, estado, inicio, termino, duracion_s)
+             VALUES (src.id_log, src.tipo, src.estado, src.inicio, src.termino, src.duracion_s)
+        WHEN NOT MATCHED BY SOURCE AND dst.inicio >= @desde_ple THEN DELETE;
+        SET @filas = @@ROWCOUNT;
+
+        MERGE obs.watermark AS w
+        USING (SELECT 'libro_ple' AS fuente) AS s ON w.fuente = s.fuente
+        WHEN MATCHED THEN UPDATE SET ultima_fecha = @hoy, actualizado = SYSDATETIME()
+        WHEN NOT MATCHED THEN INSERT (fuente, ultima_fecha) VALUES (s.fuente, @hoy);
+
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, filas, estado)
+        VALUES ('libro_ple', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas, 'OK');
+    END TRY
+    BEGIN CATCH
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
+        VALUES ('libro_ple', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
+    END CATCH;
+
+    -- 2) SIRE_ControlCargas -> obs.sire_carga (snapshot completo)
+    SET @inicio = SYSDATETIME();
+    BEGIN TRY
+        ;WITH sire AS (
+            SELECT CAST(IdCarga AS int) AS id_carga,
+                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(CAST(TipoCarga AS nvarchar(50)))), N''), N'ND'), 50) AS tipo,
+                   CASE WHEN AnioPeriodo IS NOT NULL AND MesPeriodo IS NOT NULL
+                        THEN RIGHT('0000' + LTRIM(RTRIM(CAST(AnioPeriodo AS varchar(10)))), 4)
+                           + RIGHT('00' + LTRIM(RTRIM(CAST(MesPeriodo AS varchar(10)))), 2)
+                   END AS periodo,
+                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(CAST(EstadoCarga AS nvarchar(50)))), N''), N'(sin estado)'), 50) AS estado,
+                   TRY_CONVERT(int, RegistrosProcesados) AS procesados,
+                   TRY_CONVERT(int, RegistrosConErrores) AS con_errores,
+                   TRY_CONVERT(datetime2(3), FechaCarga) AS fecha_carga,
+                   LEFT(CAST(MensajeEstado AS nvarchar(400)), 400) AS mensaje
+            FROM PUnidas.dbo.SIRE_ControlCargas
+        )
+        MERGE obs.sire_carga AS dst
+        USING sire AS src
+           ON dst.id_carga = src.id_carga
+        WHEN MATCHED THEN UPDATE SET
+             tipo = src.tipo,
+             periodo = src.periodo,
+             estado = src.estado,
+             procesados = src.procesados,
+             con_errores = src.con_errores,
+             fecha_carga = src.fecha_carga,
+             mensaje = src.mensaje
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (id_carga, tipo, periodo, estado, procesados, con_errores, fecha_carga, mensaje)
+             VALUES (src.id_carga, src.tipo, src.periodo, src.estado, src.procesados,
+                     src.con_errores, src.fecha_carga, src.mensaje)
+        WHEN NOT MATCHED BY SOURCE THEN DELETE;
+        SET @filas = @@ROWCOUNT;
+
+        MERGE obs.watermark AS w
+        USING (SELECT 'sire_carga' AS fuente) AS s ON w.fuente = s.fuente
+        WHEN MATCHED THEN UPDATE SET ultima_fecha = @hoy, actualizado = SYSDATETIME()
+        WHEN NOT MATCHED THEN INSERT (fuente, ultima_fecha) VALUES (s.fuente, @hoy);
+
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, filas, estado)
+        VALUES ('sire_carga', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas, 'OK');
+    END TRY
+    BEGIN CATCH
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
+        VALUES ('sire_carga', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
+    END CATCH;
+END;
+GO
+
+-- -----------------------------------------------------------------------------
+-- ETL Almacén (K10, P1): lotes por estado (snapshot diario) y logins por día.
+-- entradaLote no tiene created_at: se declara como limitación en la API/UI.
+-- -----------------------------------------------------------------------------
+CREATE OR ALTER PROCEDURE obs.sp_refresh_almacen
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @hoy date = CAST(SYSDATETIME() AS date);
+    DECLARE @hasta date = DATEADD(DAY, 1, @hoy);
+    DECLARE @inicio datetime2(3);
+    DECLARE @filas int;
+    DECLARE @desde_login date;
+
+    -- 1) Snapshot diario de lotes y calidad de fechas de vencimiento
+    SET @inicio = SYSDATETIME();
+    BEGIN TRY
+        ;WITH base AS (
+            SELECT LEFT(ISNULL(NULLIF(LTRIM(RTRIM(CAST(estado AS varchar(50)))), ''), '(sin estado)'), 50) AS estado,
+                   fechaVencimiento
+            FROM Rmand2.dbo.entradaLote
+        ), lotes AS (
+            SELECT @hoy AS dia,
+                   estado,
+                   CAST(COUNT_BIG(*) AS int) AS lotes,
+                   CAST(SUM(CASE WHEN fechaVencimiento < '2000-01-01' THEN 1 ELSE 0 END) AS int) AS venc_pre2000,
+                   CAST(SUM(CASE WHEN fechaVencimiento > DATEADD(YEAR, 10, SYSDATETIME()) THEN 1 ELSE 0 END) AS int) AS venc_lejanos,
+                   CAST(SUM(CASE WHEN fechaVencimiento IS NULL THEN 1 ELSE 0 END) AS int) AS venc_nulos
+            FROM base
+            GROUP BY estado
+        )
+        MERGE obs.almacen_lote_dia AS dst
+        USING lotes AS src
+           ON dst.dia = src.dia AND dst.estado = src.estado
+        WHEN MATCHED THEN UPDATE SET
+             lotes = src.lotes,
+             venc_pre2000 = src.venc_pre2000,
+             venc_lejanos = src.venc_lejanos,
+             venc_nulos = src.venc_nulos
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (dia, estado, lotes, venc_pre2000, venc_lejanos, venc_nulos)
+             VALUES (src.dia, src.estado, src.lotes, src.venc_pre2000,
+                     src.venc_lejanos, src.venc_nulos)
+        WHEN NOT MATCHED BY SOURCE AND dst.dia = @hoy THEN DELETE;
+        SET @filas = @@ROWCOUNT;
+
+        MERGE obs.watermark AS w
+        USING (SELECT 'almacen_lote' AS fuente) AS s ON w.fuente = s.fuente
+        WHEN MATCHED THEN UPDATE SET ultima_fecha = @hoy, actualizado = SYSDATETIME()
+        WHEN NOT MATCHED THEN INSERT (fuente, ultima_fecha) VALUES (s.fuente, @hoy);
+
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, filas, estado)
+        VALUES ('almacen_lote', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas, 'OK');
+    END TRY
+    BEGIN CATCH
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
+        VALUES ('almacen_lote', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
+    END CATCH;
+
+    -- 2) Intentos de login por día (re-ventana 2 días, inicial 90 días)
+    SET @inicio = SYSDATETIME();
+    BEGIN TRY
+        SET @desde_login = COALESCE(
+            (SELECT CAST(DATEADD(DAY, -1, ultima_fecha) AS date) FROM obs.watermark WHERE fuente = 'acceso_login'),
+            CAST(DATEADD(DAY, -90, SYSDATETIME()) AS date));
+
+        ;WITH login AS (
+            SELECT CAST(fecha AS date) AS dia,
+                   CAST(COUNT_BIG(*) AS int) AS intentos,
+                   CAST(SUM(CASE WHEN exito = 0 THEN 1 ELSE 0 END) AS int) AS fallos
+            FROM Rmand2.dbo.LoginAttempt
+            WHERE fecha >= @desde_login
+              AND fecha <  @hasta
+            GROUP BY CAST(fecha AS date)
+        )
+        MERGE obs.acceso_login_dia AS dst
+        USING login AS src
+           ON dst.dia = src.dia
+        WHEN MATCHED THEN UPDATE SET
+             intentos = src.intentos,
+             fallos = src.fallos
+        WHEN NOT MATCHED BY TARGET THEN INSERT (dia, intentos, fallos)
+             VALUES (src.dia, src.intentos, src.fallos)
+        WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde_login AND dst.dia < @hasta THEN DELETE;
+        SET @filas = @@ROWCOUNT;
+
+        MERGE obs.watermark AS w
+        USING (SELECT 'acceso_login' AS fuente) AS s ON w.fuente = s.fuente
+        WHEN MATCHED THEN UPDATE SET ultima_fecha = @hoy, actualizado = SYSDATETIME()
+        WHEN NOT MATCHED THEN INSERT (fuente, ultima_fecha) VALUES (s.fuente, @hoy);
+
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, filas, estado)
+        VALUES ('acceso_login', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas, 'OK');
+    END TRY
+    BEGIN CATCH
+        INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
+        VALUES ('acceso_login', @inicio, SYSDATETIME(),
+                DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
+    END CATCH;
+END;
+GO
 
 -- -----------------------------------------------------------------------------
 -- Frescura (normalizada a America/Lima + salud del último ETL por proceso)
@@ -887,11 +1622,11 @@ BEGIN
     SET NOCOUNT ON;
     BEGIN TRY EXEC obs.sp_refresh_fe_ejecucion; END TRY BEGIN CATCH END CATCH;
     BEGIN TRY EXEC obs.sp_refresh_fe_portal;    END TRY BEGIN CATCH END CATCH;
-    -- BEGIN TRY EXEC obs.sp_refresh_fe_reenvio;   END TRY BEGIN CATCH END CATCH;
-    -- BEGIN TRY EXEC obs.sp_refresh_sunat;        END TRY BEGIN CATCH END CATCH;
-    -- BEGIN TRY EXEC obs.sp_refresh_pos;          END TRY BEGIN CATCH END CATCH;
-    -- BEGIN TRY EXEC obs.sp_refresh_libros;       END TRY BEGIN CATCH END CATCH;
-    -- BEGIN TRY EXEC obs.sp_refresh_almacen;      END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY EXEC obs.sp_refresh_fe_reenvio;   END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY EXEC obs.sp_refresh_sunat;        END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY EXEC obs.sp_refresh_pos;          END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY EXEC obs.sp_refresh_libros;       END TRY BEGIN CATCH END CATCH;
+    BEGIN TRY EXEC obs.sp_refresh_almacen;      END TRY BEGIN CATCH END CATCH;
     EXEC obs.sp_refresh_frescura;
     EXEC obs.sp_evaluar_alertas;
 END;
@@ -915,7 +1650,9 @@ BEGIN
     DELETE FROM obs.fe_incidencia    WHERE dia < @corte_agg;
     DELETE FROM obs.fe_reenvio_dia   WHERE dia < @corte_agg;
     DELETE FROM obs.sunat_uso_dia    WHERE dia < @corte_agg;
+    DELETE FROM obs.sunat_trabajo    WHERE ISNULL(solicitado, CAST('1900-01-01' AS datetime2(3))) < @corte_agg;
     DELETE FROM obs.sunat_error_dia  WHERE dia < @corte_agg;
+    DELETE FROM obs.libro_ple        WHERE ISNULL(inicio, CAST('1900-01-01' AS datetime2(3))) < @corte_agg;
     DELETE FROM obs.pos_evento_backlog WHERE dia < @corte_agg;
     DELETE FROM obs.pos_envio_dia    WHERE dia < @corte_agg;
     DELETE FROM obs.pos_firma        WHERE dia < @corte_agg;
