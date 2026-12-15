@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { PosClientLog } from "../../api/types";
 import {
   EVENT_DICTIONARY,
+  NIVEL_CRITERIO,
+  criterioNivel,
   describePosEvent,
   formatLimaIso,
   parsePosValueSafe,
@@ -407,5 +409,24 @@ describe("posAnalytics — API 1.1: pagos descartados (SALE_PAYMENTS_DISCARDED)"
     expect(model.cards.ventasFallidas.count).toBe(0);
     expect(model.cards.ventasResueltas.count).toBe(1);
     expect(model.cards.ventasFallidas.pagosDescartados).toBe(0);
+  });
+});
+
+describe("posCatalog — criterio oficial de niveles (API 1.1)", () => {
+  it("reproduce el criterio del proveedor para INFO, WARN y ERROR", () => {
+    expect(NIVEL_CRITERIO.INFO).toBe(
+      "Se movió dinero o se emitió un comprobante.",
+    );
+    expect(NIVEL_CRITERIO.WARN).toBe(
+      "Algo falló o quedó pendiente de que el operador lo resuelva; la venta continúa.",
+    );
+    expect(NIVEL_CRITERIO.ERROR).toBe(
+      "Hay dinero en riesgo o una incidencia que impide vender.",
+    );
+  });
+
+  it("cae en el criterio de desconocido ante un nivel inesperado", () => {
+    expect(criterioNivel("WARN")).toBe(NIVEL_CRITERIO.WARN);
+    expect(criterioNivel("OTRO" as never)).toBe(NIVEL_CRITERIO.UNKNOWN);
   });
 });

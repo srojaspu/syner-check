@@ -1,6 +1,7 @@
-import type { PosSerie } from "../../api/types";
+import type { PosNivel, PosSerie } from "../../api/types";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { TooltipHint } from "@/components/TooltipHint";
+import { criterioNivel } from "./posCatalog";
 
 const horaFmt = new Intl.DateTimeFormat("es-PE", {
   timeZone: "America/Lima",
@@ -120,21 +121,44 @@ export function PosTimeline({
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-        <Leyenda color="bg-chart-2" texto="Info" />
-        <Leyenda color="bg-chart-4" texto="Advertencia" />
-        <Leyenda color="bg-destructive" texto="Error" />
-        <Leyenda color="bg-muted-foreground/30" texto="Desconocido" />
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+          <Leyenda color="bg-chart-2" texto="Info" nivel="INFO" />
+          <Leyenda color="bg-chart-4" texto="Advertencia" nivel="WARN" />
+          <Leyenda color="bg-destructive" texto="Error" nivel="ERROR" />
+          <Leyenda color="bg-muted-foreground/30" texto="Desconocido" nivel="UNKNOWN" />
+        </div>
+        <p className="text-[11px] leading-snug text-muted-foreground">
+          Advertencia: algo quedó pendiente de que el operador lo resuelva; la
+          venta continúa. Pasa el cursor sobre cada nivel para ver el criterio
+          completo.
+        </p>
       </div>
     </div>
   );
 }
 
-function Leyenda({ color, texto }: { color: string; texto: string }) {
+function Leyenda({
+  color,
+  texto,
+  nivel,
+}: {
+  color: string;
+  texto: string;
+  nivel: PosNivel;
+}) {
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <TooltipHint
+      content={criterioNivel(nivel)}
+      render={
+        <span
+          tabIndex={0}
+          className="inline-flex cursor-help items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      }
+    >
       <span className={`size-2 rounded-sm ${color}`} aria-hidden />
       {texto}
-    </span>
+    </TooltipHint>
   );
 }

@@ -1,10 +1,30 @@
-import type { PosClientLog } from "../../api/types";
+import type { PosClientLog, PosNivel } from "../../api/types";
 import { numeroFmt } from "./format";
 
 export interface EventCatalogEntry {
   clave: string;
   corto: string;
   mensaje: string;
+}
+
+/**
+ * Criterio oficial de niveles (API v1.1, 11-dic-2026).
+ *
+ * El proveedor reserva cada nivel para un tipo de hecho:
+ * - INFO: se movió dinero o se emitió un comprobante.
+ * - WARN: algo falló o quedó pendiente de que el operador lo resuelva, pero
+ *   la venta continúa.
+ * - ERROR: hay dinero en riesgo o una incidencia que impide vender.
+ */
+export const NIVEL_CRITERIO: Record<PosNivel, string> = {
+  INFO: "Se movió dinero o se emitió un comprobante.",
+  WARN: "Algo falló o quedó pendiente de que el operador lo resuelva; la venta continúa.",
+  ERROR: "Hay dinero en riesgo o una incidencia que impide vender.",
+  UNKNOWN: "Nivel no reconocido por la aplicación; revisar el evento con el proveedor.",
+};
+
+export function criterioNivel(nivel: PosNivel): string {
+  return NIVEL_CRITERIO[nivel] ?? NIVEL_CRITERIO.UNKNOWN;
 }
 
 /**

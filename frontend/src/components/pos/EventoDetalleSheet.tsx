@@ -11,7 +11,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { fmtFecha, numeroFmt } from "./format";
-import { describePosEvent } from "./posCatalog";
+import { criterioNivel, describePosEvent } from "./posCatalog";
 import { PosLevelBadge } from "./PosLevelBadge";
 
 export function EventoDetalleSheet({
@@ -69,6 +69,11 @@ export function EventoDetalleSheet({
             <PosLevelBadge nivel={evento?.nivel ?? "UNKNOWN"} />
             {evento ? <Badge variant="outline">{evento.clave}</Badge> : null}
           </div>
+          {evento ? (
+            <p className="text-xs text-muted-foreground">
+              {criterioNivel(evento.nivel)}
+            </p>
+          ) : null}
           <SheetTitle>Evento {evento?.oid ?? ""}</SheetTitle>
           <SheetDescription>
             {evento
