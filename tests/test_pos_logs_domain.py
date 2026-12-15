@@ -186,6 +186,55 @@ class TestParseValue(unittest.TestCase):
         self.assertNotIn("raw", public)
         self.assertNotIn("gatewayTrace", public)
 
+    def test_discarded_payments_payload(self) -> None:
+        """API 1.1: `SALE_PAYMENTS_DISCARDED` aporta paid/paymentTypes/payments."""
+        value = parse_value(
+            {
+                "orderNumber": "03902",
+                "amount": "53.47",
+                "currency": "PEN",
+                "paid": "35.00",
+                "paymentTypes": "CASH,ELECTRONIC",
+                "payments": json.dumps(
+                    [
+                        {"amount": "20.00", "type": "CASH"},
+                        {
+                            "amount": "15.00",
+                            "type": "ELECTRONIC",
+                            "cardNumber": "491257**6574",
+                        },
+                    ]
+                ),
+            }
+        )
+        assert value is not None
+        self.assertEqual(value.paid, Decimal("35.00"))
+        self.assertEqual(value.payment_types, ("CASH", "ELECTRONIC"))
+        self.assertEqual(value.payment_count, 2)
+
+        public = value.public_dict()
+        self.assertEqual(public["paid"], "35.00")
+        self.assertEqual(public["payment_types"], ["CASH", "ELECTRONIC"])
+        self.assertEqual(public["payment_count"], 2)
+
+        # El detalle de cada pago no se expone: solo importe, medios y conteo.
+        safe = value.sanitized_raw_json()
+        assert safe is not None
+        sanitized = json.loads(safe)
+        self.assertEqual(sanitized["paid"], "35.00")
+        self.assertEqual(sanitized["paymentTypes"], "CASH,ELECTRONIC")
+        self.assertNotIn("491257", safe)
+        self.assertNotIn("payments", sanitized)
+
+    def test_discarded_payments_degrade_safely(self) -> None:
+        value = parse_value(
+            {"paid": "-5", "paymentTypes": "cash, ???", "payments": "{no-json"}
+        )
+        assert value is not None
+        self.assertIsNone(value.paid)
+        self.assertEqual(value.payment_types, ("CASH",))
+        self.assertIsNone(value.payment_count)
+
 
 class TestParseEvent(unittest.TestCase):
     BASE = {

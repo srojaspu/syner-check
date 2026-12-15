@@ -158,6 +158,60 @@ def _json_depth(value: Any, current: int = 0) -> int:
     return current
 
 
+MAX_PAYMENT_TYPES = 8
+MAX_PAYMENT_ITEMS = 99
+MAX_PAYMENTS_JSON_CHARS = 32 * 1024
+
+# Los códigos documentados son cortos y en mayúsculas (`CASH`, `ELECTRONIC`).
+_PAYMENT_TYPE_RE = re.compile(r"^[A-Z][A-Z_]{0,23}$")
+
+
+def parse_payment_types(raw: Any) -> tuple[str, ...]:
+    """Tipos de pago descartados (`"CASH,ELECTRONIC"`) como tupla acotada.
+
+    El API 1.1 lo documenta como texto separado por comas, pero se acepta
+    también una lista por si el origen cambia el formato. Solo se conservan
+    códigos en mayúsculas conocidos; el resto se descarta.
+    """
+    if raw is None:
+        return ()
+    if isinstance(raw, str):
+        parts: list[Any] = raw.split(",")
+    elif isinstance(raw, (list, tuple)):
+        parts = list(raw)
+    else:
+        return ()
+    types: list[str] = []
+    for part in parts:
+        code = safe_text(part, 24).upper()
+        if not code or not _PAYMENT_TYPE_RE.match(code):
+            continue
+        if code not in types:
+            types.append(code)
+        if len(types) >= MAX_PAYMENT_TYPES:
+            break
+    return tuple(types)
+
+
+def count_discarded_payments(raw: Any) -> int | None:
+    """Cantidad de pagos descartados, sin exponer su contenido.
+
+    `payments` es un arreglo JSON en texto; solo se cuenta. Un payload
+    ilegible, vacío o demasiado grande se informa como ``None``.
+    """
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text or len(text) > MAX_PAYMENTS_JSON_CHARS:
+            return None
+        try:
+            raw = json.loads(text)
+        except (ValueError, RecursionError):
+            return None
+    if not isinstance(raw, (list, tuple)):
+        return None
+    return min(len(raw), MAX_PAYMENT_ITEMS)
+
+
 _SAFE_RAW_TEXT_LIMITS: tuple[tuple[str, int], ...] = (
     ("orderId", 64),
     ("chargedAmount", 24),
@@ -171,6 +225,12 @@ _SAFE_RAW_TEXT_LIMITS: tuple[tuple[str, int], ...] = (
     ("failedEndpoint", 120),
     ("exception", 120),
     ("exceptionMessage", 240),
+    # API 1.1 — pagos descartados (`SALE_PAYMENTS_DISCARDED`). El detalle
+    # completo de cada pago (`payments`) no se expone: puede incluir datos de
+    # tarjeta y de la pasarela. Solo se informa el importe ya aplicado, los
+    # medios usados y cuántos pagos se descartaron.
+    ("paid", 24),
+    ("paymentTypes", 120),
 )
 
 
@@ -195,6 +255,10 @@ class PosValue:
     authorization: str | None = None
     masked_pan: str | None = None
     merchant_id: str | None = None
+    # API 1.1: pagos descartados antes de emitir el comprobante.
+    paid: Decimal | None = None
+    payment_types: tuple[str, ...] = ()
+    payment_count: int | None = None
     raw: Mapping[str, Any] | None = field(default=None, repr=False, compare=False)
 
     def safe_extra_fields(self) -> dict[str, str]:
@@ -247,6 +311,9 @@ class PosValue:
             "serial": self.serial,
             "order_number": self.order_number,
             "amount": format(self.amount, "f") if self.amount is not None else None,
+            "paid": format(self.paid, "f") if self.paid is not None else None,
+            "payment_types": list(self.payment_types),
+            "payment_count": self.payment_count,
             "currency": self.currency,
             "elapsed_ms": self.elapsed_ms,
             "doc_type": self.doc_type,
@@ -307,6 +374,9 @@ def parse_value(raw: Any) -> PosValue | None:
         authorization=safe_text(data.get("authorization"), 40) or None,
         masked_pan=safe_text(data.get("maskedPan"), 40) or None,
         merchant_id=safe_text(data.get("merchantId"), 40) or None,
+        paid=_to_decimal(data.get("paid")),
+        payment_types=parse_payment_types(data.get("paymentTypes")),
+        payment_count=count_discarded_payments(data.get("payments")),
         raw=data,
     )
 

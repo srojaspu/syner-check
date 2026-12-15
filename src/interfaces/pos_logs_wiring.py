@@ -143,6 +143,11 @@ def _value_dict(value) -> dict[str, Any] | None:
         "pasarela": value.gateway,
         "marca": extra.get("brand"),
         "panEnmascarado": value.masked_pan,
+        "importeAplicado": (
+            format(value.paid, "f") if value.paid is not None else extra.get("paid")
+        ),
+        "tiposPago": list(value.payment_types),
+        "pagosDescartados": value.payment_count,
         "balanceId": extra.get("balanceId"),
         "balanceNumber": extra.get("balanceNumber"),
         "previousState": extra.get("previousState"),
