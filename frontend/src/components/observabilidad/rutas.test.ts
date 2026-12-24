@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  enlaceIntelisisUfePeriodo,
   hrefIntelisisUfe,
   hrefTerminales,
   resolverDestinoAlerta,
@@ -70,6 +71,18 @@ describe("rutas seguras de Observabilidad", () => {
     expect(
       hrefIntelisisUfe({ desde: "2026-09-15", hasta: "2026-12-15" }),
     ).toBe("#/intelisis-ufe?desde=2026-11-15&hasta=2026-12-15");
+  });
+
+  it("acota los enlaces hacia Intelisis UFE al máximo de 31 días y marca el recorte", () => {
+    const corto = enlaceIntelisisUfePeriodo("2026-12-01", "2026-12-15");
+    expect(corto.acotado).toBe(false);
+    expect(corto.href).toBe("#/intelisis-ufe?desde=2026-12-01&hasta=2026-12-15");
+
+    const largo = enlaceIntelisisUfePeriodo("2026-09-17", "2026-12-15");
+    expect(largo.acotado).toBe(true);
+    expect(largo.desdeEfectivo).toBe("2026-11-15");
+    expect(largo.hastaEfectivo).toBe("2026-12-15");
+    expect(largo.href).toBe("#/intelisis-ufe?desde=2026-11-15&hasta=2026-12-15");
   });
 
   it("acota los enlaces hacia Terminales al máximo de 31 días", () => {

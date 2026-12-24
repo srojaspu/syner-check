@@ -46,6 +46,12 @@ class MetricReader(Protocol):
         """Top incidencias por firma + totales del período completo."""
         ...
 
+    def incidencia_fe_documentos(
+        self, desde: str, hasta: str, *, firma_hash: str, limit: int
+    ) -> list[dict[str, Any]]:
+        """Comprobantes individuales que componen una firma de incidencia."""
+        ...
+
     def diagnostico_fe(self, desde: str, hasta: str) -> dict[str, Any]:
         """Causa raíz de errores, bloqueos activos/zombis y reenvíos."""
         ...
@@ -64,12 +70,18 @@ class MetricReader(Protocol):
         """Snapshot actual del backlog, tendencia diaria y no enviados."""
         ...
 
+    def backlog_pos_detalle(
+        self, tipo: str, *, limit: int
+    ) -> dict[str, Any]:
+        """Eventos EventoD pendientes del snapshot actual, agrupados y detallados."""
+        ...
+
     def envios_pos(self, desde: str, hasta: str) -> dict[str, Any]:
         """No enviados por sucursal y su serie diaria."""
         ...
 
     def envios_pos_detalle(
-        self, desde: str, hasta: str, sucursal: str
+        self, desde: str, hasta: str, sucursal: str, *, limit: int
     ) -> list[dict[str, Any]]:
         """Detalle de comprobantes pendientes (SerieNumero, importe, fecha) por sucursal."""
         ...
@@ -78,6 +90,12 @@ class MetricReader(Protocol):
         self, desde: str, hasta: str, *, limit: int
     ) -> dict[str, Any]:
         """Top firmas de ``SynerLogPU`` + total de eventos del período."""
+        ...
+
+    def firma_pos_detalle(
+        self, desde: str, hasta: str, firma_hash: str
+    ) -> dict[str, Any]:
+        """Serie diaria y artículos más afectados de una firma POS."""
         ...
 
     def alertas(self, estado: str, *, limit: int) -> dict[str, Any]:

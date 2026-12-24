@@ -25,7 +25,7 @@ Principio: **cada pantalla responde una pregunta operativa y conduce a una acci�
 | # | Vista | Ruta | Pregunta operativa | Endpoints |
 |---|---|---|---|---|
 | P1 | Torre de control | `#/observabilidad` | ¿Qué está roto ahora, cuánto impacta (S/) y dónde actúo? | `/resumen`, `/frescura`, `/alertas?estado=abierta` |
-| P2 | FE / Carvajal | `#/observabilidad/fe` | ¿Cómo rinde el generador, qué está atascado y qué incidencia concentra el riesgo? | `/fe/serie`, `/fe/embudo`, `/fe/incidencias`, `/fe/diagnostico` |
+| P2 | FE / Carvajal | `#/observabilidad/fe` | ¿Cómo rinde el generador, qué está atascado y qué incidencia concentra el riesgo? | `/fe/serie`, `/fe/embudo`, `/fe/incidencias`, `/fe/incidencias/documentos`, `/fe/diagnostico` |
 | P3 | SUNAT | `#/observabilidad/sunat` | ¿Saturamos con sondeos y qué `ErrorTipo` explica los fallos? | `/sunat/uso`, `/sunat/trabajos` |
 | P4 | POS / Integración | `#/observabilidad/pos` | ¿El backlog baja o crece, y qué sucursal concentra lo no enviado? | `/pos/backlog`, `/pos/envios`, `/pos/firmas` |
 | P5 | Historial de alertas | `#/observabilidad/alertas` | ¿Qué incidentes se repiten y cuál es nuestro MTTR? | `/alertas?estado=todas` |
@@ -141,13 +141,16 @@ Organizada en **dos carriles claros** para no mezclar fallos del generador inter
 │   Aceptado con obs.          3.46% ██                         180 · S/   116,368.20                            │
 │   Incidencia                 0.06% ▏                            3 · S/    28,410.20                            │
 │ Incidencias activas por firma (ordenadas por S/ en riesgo o Casos)                                             │
-│   S/ 346,493.73 (97.6%) · 6 casos · El valor de venta por ítem difiere…           18/11→12/12  [Ver en UFE →]  │
-│   S/   2,914.76 ( 0.8%) · 4 casos · Tipo de documento de identidad no permitido…  19/11→05/12  [Ver en UFE →]  │
+│   S/ 346,493.73 (97.6%) · 6 casos · El valor de venta por ítem difiere…           18/11→12/12  [Ver comprobantes] │
+│   S/   2,914.76 ( 0.8%) · 4 casos · Tipo de documento de identidad no permitido…  19/11→05/12  [Ver comprobantes] │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+Al pulsar **[Ver comprobantes]** se abre un `Sheet` lateral con los documentos concretos que componen la incidencia en la ventana: `Comprobante`, `Tipo`, `Fecha`, `Monto S/`, `Código SUNAT` y enlace `[Ver en Intelisis UFE]` por comprobante (`#/intelisis-ufe?documento=<Comprobante>`). La fuente es `obs.fe_incidencia_doc` y nunca incluye `Respuesta` cruda ni PII.
+
 **Reglas:**
 - Las incidencias permiten alternar orden entre **Monto en riesgo (S/)** (default para decisiones) y **Casos** (whitelist servidor).
+- Cada incidencia activa abre su detalle documental; si la carga activa se corrige o recarga, la fila y sus comprobantes desaparecen del mart al siguiente refresh (solo `FE_Carga.Activa = 1`).
 - Panel de bloqueos separa claramente **Atascados recientes (≤ 24 h)** de **Zombis históricos (> 24 h)**, y cada fila tiene acción directa `[Abrir en Intelisis UFE]` (`#/intelisis-ufe?documento=<Documento>`).
 - `OMITIDO_VALIDACION` se presenta atenuado y fuera de errores.
 - Si `ms_p95` es `null` (plan B), muestra `—`.
@@ -187,16 +190,18 @@ Organizada en **dos carriles claros** para no mezclar fallos del generador inter
 │ I    107 pend.  desde 10/07/2026  157 días  ● atención │                                                       │
 ├ No enviados a Intelisis por sucursal (730 comprobantes · 1,257 líneas · S/ 1,072,457.85) ──────────────────────┤
 │ Sucursal 104   730 docs (100%)   1,257 líneas   S/ 1,072,457.85   [Serie diaria ▾]                             │
-├ Firmas SynerLogPU (top 10) ────────────────────────────────────────────────────────── [Ver en Terminales →] ───┤
-│ 78.12% (427,423)  No valid instance could be evaluated  [Ruido estructural conocido]                           │
+├ Firmas SynerLogPU (top operativo, excluye ruido conocido) ───────────────────────── [Ver en Terminales →] ───┤
+│ 1.42% (87)  no available server  · Categoría: QR  · 14/12 00:01→04:10  [Ver detalle]                         │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 **Reglas:**
 - El backlog se ordena por **antigüedad máxima**, no por volumen.
+- Cada tipo de la cola (**Actualización (U)** / **Inserción (I)**) tiene `[Ver detalle]`: abre un `Sheet` con los campos pendientes (`Parametro`, artículos afectados y más antiguo) y los eventos más antiguos (`Llave`/artículo, campo y valor pendiente) desde el mart `obs.pos_evento_pendiente`, para saber qué corregir o reenviar en SynerPOS/Intelisis.
 - La **curva diaria de tendencia** responde inmediatamente si el trabajo de saneamiento está drenando la deuda o si el backlog sigue creciendo.
-- La tabla de no enviados prioriza **sucursales con mayor impacto (comprobantes + S/)** antes del detalle diario.
-- El enlace `[Abrir Terminales en ventana →]` pasa `desde` y `hasta` en la URL hacia `#/terminales`.
+- La tabla de no enviados prioriza **sucursales con mayor impacto (comprobantes + S/)** antes del detalle diario. Al pulsar la sucursal (fila o botón accesible por teclado) se abre un `Sheet` con los comprobantes del mart `obs.pos_envio_doc` (fecha, `SerieNumero`, importe) con límite y aviso de truncado.
+- En **Registros de eventos POS (SynerLogPU)** el ruido estructural conocido (`No valid instance could be evaluated`, etc.) se excluye del listado y solo se informa cuántos eventos se omitieron. Cada firma operativa tiene `[Ver detalle]`, que abre un `Sheet` con eventos totales, días con actividad, promedio diario, primera/última ocurrencia exacta, artículos más afectados (`puArticulo`) y evolución diaria.
+- El enlace `[Abrir Terminales en ventana →]` pasa `desde` y `hasta` en la URL hacia `#/terminales` y avisa si se acota a 31 días.
 
 ---
 
@@ -211,7 +216,7 @@ Organizada en **dos carriles claros** para no mezclar fallos del generador inter
 
 ## P6 · Libros / SIRE y P7 · Almacén (Fase 1.1)
 
-- **P6 Libros / SIRE:** tabla de PLE por tipo/estado con duración y último inicio + tarjetas de cargas SIRE no exitosas ordenadas por antigüedad en días. Sin botón de reintento.
+- **P6 Libros / SIRE:** tabla de PLE por tipo/estado con duración y último inicio (filtrada por el período seleccionado) + tarjetas de cargas SIRE no exitosas ordenadas por antigüedad en días (incluye el histórico completo, sin filtro de período; así se ven las cargas atascadas antiguas). Sin botón de reintento.
 - **P7 Almacén (`Rmand2`):** lotes por estado con desglose de calidad de fecha (`pre2000`, `lejanos`, `nulos`) + logins fallidos por día (resalta picos > 15/día). Nota visible declarando que `entradaLote` no tiene `created_at`.
 
 ---

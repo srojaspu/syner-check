@@ -113,6 +113,43 @@ export function hrefIntelisisUfe(opciones: {
   return `#/intelisis-ufe?${qs.toString()}`;
 }
 
+export interface EnlacePeriodoUfe {
+  href: string | null;
+  acotado: boolean;
+  desdeEfectivo: string;
+  hastaEfectivo: string;
+}
+
+/**
+ * Enlace seguro hacia Intelisis UFE para un período explícito. Si el rango
+ * supera el máximo del destino (31 días) lo acota y lo indica con `acotado`
+ * para que la UI no silencie el recorte.
+ */
+export function enlaceIntelisisUfePeriodo(
+  desde: string,
+  hasta: string,
+): EnlacePeriodoUfe {
+  const rango = acotarRangoFechas(desde, hasta, MAX_DIAS_TERMINALES);
+  if (!rango) {
+    return {
+      href: null,
+      acotado: false,
+      desdeEfectivo: desde,
+      hastaEfectivo: hasta,
+    };
+  }
+  const qs = new URLSearchParams({
+    desde: rango.desde,
+    hasta: rango.hasta,
+  });
+  return {
+    href: `#/intelisis-ufe?${qs.toString()}`,
+    acotado: rango.acotado,
+    desdeEfectivo: rango.desde,
+    hastaEfectivo: rango.hasta,
+  };
+}
+
 function acotarRangoFechas(
   desde: string,
   hasta: string,

@@ -20,8 +20,11 @@ const mocks = vi.hoisted(() => ({
   sunatUso: vi.fn(),
   sunatTrabajos: vi.fn(),
   posBacklog: vi.fn(),
+  posBacklogDetalle: vi.fn(),
   posEnvios: vi.fn(),
+  posEnviosDetalle: vi.fn(),
   posFirmas: vi.fn(),
+  posFirmaDetalle: vi.fn(),
   libros: vi.fn(),
   almacen: vi.fn(),
 }));
@@ -37,8 +40,11 @@ vi.mock("../api/observabilidad", () => ({
   getObservabilidadSunatUso: mocks.sunatUso,
   getObservabilidadSunatTrabajos: mocks.sunatTrabajos,
   getObservabilidadPosBacklog: mocks.posBacklog,
+  getObservabilidadPosBacklogDetalle: mocks.posBacklogDetalle,
   getObservabilidadPosEnvios: mocks.posEnvios,
+  getObservabilidadPosEnviosDetalle: mocks.posEnviosDetalle,
   getObservabilidadPosFirmas: mocks.posFirmas,
+  getObservabilidadPosFirmaDetalle: mocks.posFirmaDetalle,
   getObservabilidadLibros: mocks.libros,
   getObservabilidadAlmacen: mocks.almacen,
 }));

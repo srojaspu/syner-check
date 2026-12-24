@@ -154,6 +154,164 @@ def test_serie_fe_usa_promedio_ponderado_y_parametros():
     assert "?" in sql
 
 
+def test_backlog_pos_detalle_lee_snapshot_agrupado_y_eventos():
+    cn = FakeConnection(
+        responses=[
+            (
+                [
+                    ("parametro",),
+                    ("eventos",),
+                    ("articulos",),
+                    ("primero",),
+                    ("ultimo",),
+                ],
+                [
+                    (
+                        "Categoria",
+                        434,
+                        420,
+                        datetime(2026, 6, 11, 12, 47),
+                        datetime(2026, 12, 14, 9, 47),
+                    )
+                ],
+            ),
+            ([("v",)], [(4347,)]),
+            (
+                [
+                    ("id",),
+                    ("sec",),
+                    ("tipo",),
+                    ("fecha",),
+                    ("llave",),
+                    ("parametro",),
+                    ("valor",),
+                ],
+                [
+                    (
+                        557403,
+                        557403,
+                        "U",
+                        datetime(2026, 6, 11, 12, 47),
+                        "LG083001",
+                        "Codigo_SKU",
+                        "LG083001",
+                    )
+                ],
+            ),
+        ]
+    )
+    data = _adapter(cn).backlog_pos_detalle("U", limit=100)
+    assert data["total"] == 4347
+    assert data["por_parametro"][0]["parametro"] == "Categoria"
+    assert data["items"][0]["llave"] == "LG083001"
+    assert data["items"][0]["fecha"] == "2026-06-11T12:47:00-05:00"
+    sql_param, params_param = cn.executed[0]
+    assert "obs.pos_evento_pendiente" in sql_param
+    assert "WHERE tipo = ?" in sql_param
+    assert params_param == ("U",)
+    sql_items, params_items = cn.executed[2]
+    assert "TOP (?)" in sql_items
+    assert "WHERE tipo = ?" in sql_items
+    assert params_items == (100, "U")
+
+
+def test_envios_pos_detalle_lee_mart_con_limite_y_sin_linked_server():
+    cn = FakeConnection(
+        responses=[
+            (
+                [
+                    ("dia",),
+                    ("sucursal",),
+                    ("SerieNumero",),
+                    ("importe",),
+                ],
+                [
+                    (date(2026, 12, 15), "104", "BS12-00000293", Decimal("1707.00")),
+                    (date(2026, 12, 11), "104", "BS27-00000054", Decimal("99.00")),
+                ],
+            )
+        ]
+    )
+    rows = _adapter(cn).envios_pos_detalle(
+        "2026-12-10", "2026-12-16", "104", limit=5
+    )
+    assert rows == [
+        {
+            "dia": "2026-12-15",
+            "sucursal": "104",
+            "SerieNumero": "BS12-00000293",
+            "importe": 1707.0,
+        },
+        {
+            "dia": "2026-12-11",
+            "sucursal": "104",
+            "SerieNumero": "BS27-00000054",
+            "importe": 99.0,
+        },
+    ]
+    sql, params = cn.executed[0]
+    assert "obs.pos_envio_doc" in sql
+    assert "TOP (?)" in sql
+    assert "PU_SynerPOS" not in sql
+    assert "WHERE sucursal = ? AND dia BETWEEN ? AND ?" in sql
+    assert params == (5, "104", "2026-12-10", "2026-12-16")
+
+
+def test_firma_pos_detalle_consulta_serie_diaria_y_articulos():
+    cn = FakeConnection(
+        responses=[
+            (
+                [
+                    ("dia",),
+                    ("firma",),
+                    ("tipo",),
+                    ("eventos",),
+                    ("primera",),
+                    ("ultima",),
+                ],
+                [
+                    (
+                        date(2026, 12, 15),
+                        "A product with '##' already exists",
+                        "QR",
+                        53,
+                        datetime(2026, 12, 15, 8, 0),
+                        datetime(2026, 12, 15, 18, 0),
+                    )
+                ],
+            ),
+            (
+                [
+                    ("pu_articulo",),
+                    ("eventos",),
+                    ("primera",),
+                    ("ultima",),
+                ],
+                [
+                    (
+                        "ART-001",
+                        53,
+                        datetime(2026, 12, 15, 8, 0),
+                        datetime(2026, 12, 15, 18, 0),
+                    )
+                ],
+            ),
+        ]
+    )
+    data = _adapter(cn).firma_pos_detalle("2026-12-10", "2026-12-16", "B" * 64)
+    assert data["por_dia"][0]["dia"] == "2026-12-15"
+    assert data["por_dia"][0]["eventos"] == 53
+    assert data["articulos"][0]["pu_articulo"] == "ART-001"
+    sql_dia, params_dia = cn.executed[0]
+    assert "obs.pos_firma" in sql_dia
+    assert "firma_hash = ? AND dia BETWEEN ? AND ?" in sql_dia
+    assert params_dia == ("B" * 64, "2026-12-10", "2026-12-16")
+    sql_art, params_art = cn.executed[1]
+    assert "obs.pos_firma_articulo" in sql_art
+    assert "TOP (10)" in sql_art
+    assert params_art == ("B" * 64, "2026-12-10", "2026-12-16")
+
+
 def test_incidencias_fe_usa_mapa_cerrado_para_orden():
     assert _ORDEN_INCIDENCIA_SQL["importe"].startswith("SUM(importe) DESC")
     assert _ORDEN_INCIDENCIA_SQL["casos"].startswith("SUM(casos) DESC")
@@ -161,6 +319,7 @@ def test_incidencias_fe_usa_mapa_cerrado_para_orden():
         responses=[
             (
                 [
+                    ("firma_hash",),
                     ("firma",),
                     ("estado",),
                     ("procesamiento",),
@@ -171,6 +330,7 @@ def test_incidencias_fe_usa_mapa_cerrado_para_orden():
                 ],
                 [
                     (
+                        "A" * 64,
                         "Firma X",
                         "Incidencia",
                         "Incidencia",
@@ -188,12 +348,51 @@ def test_incidencias_fe_usa_mapa_cerrado_para_orden():
         "2026-11-15", "2026-12-14", limit=21, orden="importe"
     )
     assert data["total_importe"] == 354861.72
+    assert data["items"][0]["firma_hash"] == "A" * 64
     assert data["items"][0]["importe"] == 346493.73
     assert data["items"][0]["primera"] == "2026-11-18"
     sql, params = cn.executed[0]
+    assert "GROUP BY firma_hash" in sql
     assert "SUM(importe) DESC" in sql
     assert "TOP (?)" in sql
     assert params == (21, "2026-11-15", "2026-12-14")
+
+
+def test_incidencia_fe_documentos_consulta_por_firma_y_ventana():
+    cn = FakeConnection(
+        responses=[
+            (
+                [
+                    ("comprobante",),
+                    ("tipo",),
+                    ("codigo",),
+                    ("dia",),
+                    ("importe",),
+                ],
+                [
+                    (
+                        "B970-00026239",
+                        "03",
+                        "2017",
+                        date(2026, 12, 14),
+                        Decimal("153.50"),
+                    )
+                ],
+            )
+        ]
+    )
+    rows = _adapter(cn).incidencia_fe_documentos(
+        "2026-12-08",
+        "2026-12-14",
+        firma_hash="A" * 64,
+        limit=101,
+    )
+    assert rows[0]["comprobante"] == "B970-00026239"
+    assert rows[0]["importe"] == 153.5
+    sql, params = cn.executed[0]
+    assert "obs.fe_incidencia_doc" in sql
+    assert "WHERE firma_hash = ? AND dia BETWEEN ? AND ?" in sql
+    assert params == (101, "A" * 64, "2026-12-08", "2026-12-14")
 
 
 def test_diagnostico_fe_separa_recientes_de_zombis():

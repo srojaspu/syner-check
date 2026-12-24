@@ -151,6 +151,7 @@ export interface EmbudoFeDatos {
 }
 
 export interface IncidenciaFeItem {
+  firma_hash: string | null;
   firma: string | null;
   estado: string | null;
   procesamiento: string | null;
@@ -165,6 +166,20 @@ export interface IncidenciasFeDatos {
   orden: "importe" | "casos";
   importe_total_riesgo: number;
   items: IncidenciaFeItem[];
+  truncado: boolean;
+}
+
+export interface IncidenciaFeDocumentoItem {
+  comprobante: string;
+  tipo: string | null;
+  codigo: string | null;
+  dia: string | null;
+  importe: number;
+}
+
+export interface IncidenciaFeDocumentosDatos {
+  firma_hash: string;
+  items: IncidenciaFeDocumentoItem[];
   truncado: boolean;
 }
 
@@ -266,6 +281,32 @@ export interface PosBacklogDatos {
   no_enviados_importe: number;
 }
 
+export interface PosBacklogDetalleParametro {
+  parametro: string;
+  eventos: number;
+  articulos: number;
+  primero: string | null;
+  ultimo: string | null;
+}
+
+export interface PosBacklogDetalleEvento {
+  id: number;
+  sec: number | null;
+  tipo: string;
+  fecha: string | null;
+  llave: string;
+  parametro: string;
+  valor: string | null;
+}
+
+export interface PosBacklogDetalleDatos {
+  tipo: "U" | "I";
+  total: number;
+  truncado: boolean;
+  por_parametro: PosBacklogDetalleParametro[];
+  items: PosBacklogDetalleEvento[];
+}
+
 export interface PosEnvioSucursal {
   sucursal: string;
   no_enviados: number;
@@ -297,12 +338,8 @@ export interface PosEnvioDetalleItem {
   importe: number | null;
 }
 
-export interface PosEnviosDetalleDatos {
-  sucursal: string;
-  datos: PosEnvioDetalleItem[];
-}
-
 export interface PosFirmaItem {
+  firma_hash: string | null;
   firma: string | null;
   tipo: string | null;
   eventos: number;
@@ -316,6 +353,33 @@ export interface PosFirmasDatos {
   total_eventos: number;
   items: PosFirmaItem[];
   truncado: boolean;
+}
+
+export interface PosFirmaDetalleDia {
+  dia: string | null;
+  eventos: number;
+  primera: string | null;
+  ultima: string | null;
+}
+
+export interface PosFirmaDetalleArticulo {
+  pu_articulo: string;
+  eventos: number;
+  primera: string | null;
+  ultima: string | null;
+}
+
+export interface PosFirmaDetalleDatos {
+  firma_hash: string;
+  firma: string | null;
+  tipo: string | null;
+  eventos: number;
+  dias_activos: number;
+  promedio_diario: number | null;
+  primera: string | null;
+  ultima: string | null;
+  por_dia: PosFirmaDetalleDia[];
+  articulos: PosFirmaDetalleArticulo[];
 }
 
 export interface LibrosPleItem {
@@ -430,6 +494,17 @@ export function getObservabilidadFeIncidencias(
   );
 }
 
+export function getObservabilidadFeIncidenciaDocumentos(
+  firmaHash: string,
+  params: RangoParams & { limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<Envoltura<IncidenciaFeDocumentosDatos>> {
+  return api<Envoltura<IncidenciaFeDocumentosDatos>>(
+    `/api/observabilidad/fe/incidencias/documentos${query({ firma_hash: firmaHash, ...params })}`,
+    { signal },
+  );
+}
+
 export function getObservabilidadFeDiagnostico(
   params: RangoParams = {},
   signal?: AbortSignal,
@@ -470,6 +545,17 @@ export function getObservabilidadPosBacklog(
   );
 }
 
+export function getObservabilidadPosBacklogDetalle(
+  tipo: "U" | "I",
+  params: { limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<Envoltura<PosBacklogDetalleDatos>> {
+  return api<Envoltura<PosBacklogDetalleDatos>>(
+    `/api/observabilidad/pos/backlog/detalle${query({ tipo, ...params })}`,
+    { signal },
+  );
+}
+
 export function getObservabilidadPosEnvios(
   params: RangoParams = {},
   signal?: AbortSignal,
@@ -480,12 +566,18 @@ export function getObservabilidadPosEnvios(
   );
 }
 
+export interface PosEnviosDetalleRespuesta
+  extends Envoltura<PosEnvioDetalleItem[]> {
+  sucursal: string;
+  truncado: boolean;
+}
+
 export function getObservabilidadPosEnviosDetalle(
   sucursal: string,
-  params: RangoParams = {},
+  params: RangoParams & { limit?: number } = {},
   signal?: AbortSignal,
-): Promise<Envoltura<PosEnviosDetalleDatos>> {
-  return api<Envoltura<PosEnviosDetalleDatos>>(
+): Promise<PosEnviosDetalleRespuesta> {
+  return api<PosEnviosDetalleRespuesta>(
     `/api/observabilidad/pos/envios/${encodeURIComponent(sucursal)}/detalle${query({ ...params })}`,
     { signal },
   );
@@ -497,6 +589,17 @@ export function getObservabilidadPosFirmas(
 ): Promise<Envoltura<PosFirmasDatos>> {
   return api<Envoltura<PosFirmasDatos>>(
     `/api/observabilidad/pos/firmas${query({ ...params })}`,
+    { signal },
+  );
+}
+
+export function getObservabilidadPosFirmaDetalle(
+  firmaHash: string,
+  params: RangoParams = {},
+  signal?: AbortSignal,
+): Promise<Envoltura<PosFirmaDetalleDatos>> {
+  return api<Envoltura<PosFirmaDetalleDatos>>(
+    `/api/observabilidad/pos/firmas/${encodeURIComponent(firmaHash)}/detalle${query({ ...params })}`,
     { signal },
   );
 }

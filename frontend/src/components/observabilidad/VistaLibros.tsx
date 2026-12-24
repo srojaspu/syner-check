@@ -221,8 +221,10 @@ export function VistaLibros({
                 Cargas SIRE con incidencia o detenidas ({fmtNum(datos.sire.length)})
               </CardTitle>
               <CardDescription>
-                Ordenadas de mayor a menor antigüedad. Vista informativa de solo
-                lectura; valide con Contabilidad antes de cerrar o reprocesar.
+                Ordenadas de mayor a menor antigüedad. Incluye todas las cargas
+                no exitosas del histórico, independientemente del período
+                seleccionado. Vista informativa de solo lectura; valide con
+                Contabilidad antes de cerrar o reprocesar.
               </CardDescription>
             </CardHeader>
             <CardContent>

@@ -148,7 +148,7 @@ export function resumenMarkdown(
       "PEN",
     )} + POS ${formatMoney(datos.pos.no_enviados_importe, "PEN")})`,
     "",
-    `- Facturación Electrónica hoy: ${plural(
+    `- Facturación Electrónica (7 días): ${plural(
       datos.fe.ejecuciones,
       "emisión",
       "emisiones",
@@ -624,7 +624,7 @@ export default function ObservabilidadPage({
 
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <TarjetaKpi
-                  titulo="Facturación Electrónica (hoy)"
+                  titulo="Facturación Electrónica (7 días)"
                   valor={plural(datos.fe.ejecuciones, "emisión", "emisiones")}
                   delta={
                     datos.fe.delta_ejecuciones_pct === null
@@ -654,7 +654,7 @@ export default function ObservabilidadPage({
                   severidad={severidadFe}
                   href="#/observabilidad/fe"
                   etiquetaEnlace="Ver Facturación Electrónica"
-                  ayuda={`Última ejecución registrada: ${
+                  ayuda={`Últimos 7 días. Última ejecución registrada: ${
                     datos.fe.ultimo ? fmtHora(datos.fe.ultimo) : "sin registro"
                   }. ${plural(datos.fe.omitidos, "documento omitido", "documentos omitidos")} y ${plural(
                     datos.fe.zombis_historicos,
@@ -788,7 +788,7 @@ export default function ObservabilidadPage({
                   severidad={severidadLibrosWorker}
                   href="#/observabilidad/libros"
                   etiquetaEnlace="Ver Libros y SIRE"
-                  ayuda="Estado del servicio automático de reenvío FE junto con el resumen de errores en libros electrónicos (PLE) y cargas SIRE detenidas."
+                  ayuda="Estado del servicio automático de reenvío FE junto con el resumen de errores PLE de los últimos 30 días y cargas SIRE detenidas."
                 />
               </div>
             </>

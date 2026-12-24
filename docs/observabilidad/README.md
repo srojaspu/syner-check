@@ -119,11 +119,11 @@ app/routers/observabilidad.py            # router delgado: auth + validación + 
 ### Mapa de archivos (frontend)
 
 ```text
-frontend/src/hooks/useHashRoute.ts                 # extender para subrutas #/observabilidad/* y query params
+frontend/src/hooks/useHashRoute.ts                 # subrutas #/observabilidad/* y query params
 frontend/src/api/observabilidad.ts                 # cliente tipado, sin lógica de negocio
-frontend/src/hooks/useObservabilidad.ts            # fetch, auto-refresh con visibilitychange, abort y stale state
+frontend/src/hooks/useObservabilidadRecurso.ts     # fetch, auto-refresh con visibilitychange, abort y stale state
 frontend/src/pages/ObservabilidadPage.tsx          # shell con subnavegación interna y filtros compartidos
-frontend/src/components/observabilidad/*.tsx       # BandaFrescura, SemaforoGlobal, TarjetaKpi, Embudo, TablaFirmas…
+frontend/src/components/observabilidad/*.tsx       # BandaFrescura, TarjetaKpi, SerieBarras, VistaFe/Sunat/Pos/Alertas/Libros/Almacen…
 ```
 
 En `PrimaryNav` se agrega **una sola entrada** (`Observabilidad` → `#/observabilidad`) cargada con `lazy()`, manteniendo la barra superior limpia; las subvistas se navegan con una barra secundaria interna sincronizada con el hash.
@@ -151,6 +151,7 @@ El detalle de tablas, índices, vistas y ETL está en [`mart.sql`](mart.sql). Re
 | `obs.fe_worker_estado` | snapshot único (estado, latido, `diario_activo`, configuración) | `FE_Worker` + `FE_Automatizacion` |
 | `obs.fe_portal_dia` | día + estado + procesamiento (solo `FE_Carga.Activa = 1`) | `FE_Portal` + `FE_Carga` |
 | `obs.fe_incidencia` | día + firma normalizada (incluye `casos` e `importe` en riesgo; solo `Activa = 1`) | `FE_Portal` + `FE_Carga` |
+| `obs.fe_incidencia_doc` | día + `firma_hash` + tipo + comprobante (`codigo`, `importe`, `estado`, `procesamiento`; solo `Activa = 1`) | `FE_Portal` + `FE_Carga` |
 | `obs.fe_reenvio_dia` | día + estado (`FINALIZADO_OK`, `REVISADO_MANUAL`, etc.) | `FE_Reenvio` |
 | `obs.sunat_uso_dia` | día Lima + ruta + método + código HTTP | `SunatApiUsoHttp` (UTC → Lima) |
 | `obs.sunat_trabajo` | trabajo (`trabajo_id`, `correlation_id`, `aplicacion_origen`, conteos, tiempos) | `SunatApiTrabajo` |
@@ -158,8 +159,11 @@ El detalle de tablas, índices, vistas y ETL está en [`mart.sql`](mart.sql). Re
 | `obs.libro_ple` | ejecución (P1) | `LogGeneracionPLE` |
 | `obs.sire_carga` | carga (P1) | `SIRE_ControlCargas` |
 | `obs.pos_evento_backlog` | snapshot diario por tipo (`U`/`I`) — permite medir tendencia del backlog | `PU_SynerPOS.EventoD` |
+| `obs.pos_evento_pendiente` | snapshot actual de eventos `EventoD` pendientes (`Estatus='P'`: `llave`, `parametro`, `valor`, fecha) — detalle accionable de la cola | `PU_SynerPOS.EventoD` |
 | `obs.pos_envio_dia` | día + sucursal (`no_enviados` líneas, `documentos` únicos, `importe`) — **flujo diario**, no snapshot | `PU_SynerPOS.MovSynerPos` |
+| `obs.pos_envio_doc` | día + sucursal + `SerieNumero` (`importe` agregado) — detalle del drill-down sin consultar el linked server | `PU_SynerPOS.MovSynerPos` |
 | `obs.pos_firma` | día + firma normalizada | `PU_SynerPOS.SynerLogPU` |
+| `obs.pos_firma_articulo` | día + firma + `puArticulo` (top 5 por firma/día) — artículos afectados para corregir | `PU_SynerPOS.SynerLogPU` |
 | `obs.almacen_lote_dia` | snapshot diario + estado + calidad de fechas (P1) | `Rmand2.entradaLote` |
 | `obs.acceso_login_dia` | día (P1) | `Rmand2.LoginAttempt` |
 | `obs.frescura` | fuente (incluye último dato, lag, umbral, estado + salud del último ETL) | todas + `obs.etl_ejecucion` |
@@ -237,7 +241,7 @@ Reglas: ningún test toca producción; los de integración usan `OBS_TEST_DSN` y
 | Desfase horario UTC en `SunatApiUsoHttp` | Alto | Conversión explícita UTC→Lima en ETL y `SYSUTCDATETIME()` en alertas/frescura |
 | Falsos positivos por zombis `PROCESANDO` antiguos | Medio | Alerta acotada a últimas 24 h sin `OK` posterior; zombis > 24 h en panel de diagnóstico separado |
 | Linked server SynerPOS lento o caído | Alto | `TRY/CATCH` aislado por proceso en `sp_refresh_all`; el ETL marca `etl_estado='ERROR'` y el resto sigue al día |
-| Logs ruidosos (`SynerLogPU`) | Medio | Firma normalizada, agregado diario y etiqueta explícita de ruido estructural conocido |
+| Logs ruidosos (`SynerLogPU`) | Medio | Firma normalizada, agregado diario; el ruido estructural conocido se excluye del listado operativo y solo se reporta como conteo omitido |
 | PII | Alto | Enmascarado/exclusión en el ETL, en la API y en el texto de alertas; prohibido exportar datos personales |
 | Alcance elástico | Medio | P0 congelado (4 vistas + historial); Libros/Almacén/Teams/silencios a fase 1.1 |
 | Dependencia de una persona | Medio | Documentación viva + tests + runbook embebido en cada alerta |

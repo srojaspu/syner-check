@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VistaAlmacen } from "./VistaAlmacen";
 import { VistaAlertas } from "./VistaAlertas";
@@ -12,12 +12,16 @@ const mocks = vi.hoisted(() => ({
   feSerie: vi.fn(),
   feEmbudo: vi.fn(),
   feIncidencias: vi.fn(),
+  feIncidenciasDocumentos: vi.fn(),
   feDiagnostico: vi.fn(),
   sunatUso: vi.fn(),
   sunatTrabajos: vi.fn(),
   posBacklog: vi.fn(),
+  posBacklogDetalle: vi.fn(),
   posEnvios: vi.fn(),
+  posEnviosDetalle: vi.fn(),
   posFirmas: vi.fn(),
+  posFirmaDetalle: vi.fn(),
   alertas: vi.fn(),
   libros: vi.fn(),
   almacen: vi.fn(),
@@ -27,12 +31,16 @@ vi.mock("../../api/observabilidad", () => ({
   getObservabilidadFeSerie: mocks.feSerie,
   getObservabilidadFeEmbudo: mocks.feEmbudo,
   getObservabilidadFeIncidencias: mocks.feIncidencias,
+  getObservabilidadFeIncidenciaDocumentos: mocks.feIncidenciasDocumentos,
   getObservabilidadFeDiagnostico: mocks.feDiagnostico,
   getObservabilidadSunatUso: mocks.sunatUso,
   getObservabilidadSunatTrabajos: mocks.sunatTrabajos,
   getObservabilidadPosBacklog: mocks.posBacklog,
+  getObservabilidadPosBacklogDetalle: mocks.posBacklogDetalle,
   getObservabilidadPosEnvios: mocks.posEnvios,
+  getObservabilidadPosEnviosDetalle: mocks.posEnviosDetalle,
   getObservabilidadPosFirmas: mocks.posFirmas,
+  getObservabilidadPosFirmaDetalle: mocks.posFirmaDetalle,
   getObservabilidadAlertas: mocks.alertas,
   getObservabilidadLibros: mocks.libros,
   getObservabilidadAlmacen: mocks.almacen,
@@ -98,6 +106,7 @@ describe("VistaFe", () => {
         importe_total_riesgo: 354861.72,
         items: [
           {
+            firma_hash: "906BD4D14FCD6619A7DE2C4D8AA2999409A970CF15E4A3030587BC89014C326C",
             firma: "El valor de venta por ítem difiere de los importes consignados.",
             estado: "Incidencia",
             procesamiento: "Incidencia",
@@ -106,6 +115,21 @@ describe("VistaFe", () => {
             pct_importe: 97.64,
             primera: "2026-11-18",
             ultima: "2026-12-12",
+          },
+        ],
+        truncado: false,
+      }),
+    );
+    mocks.feIncidenciasDocumentos.mockResolvedValue(
+      envoltura({
+        firma_hash: "906BD4D14FCD6619A7DE2C4D8AA2999409A970CF15E4A3030587BC89014C326C",
+        items: [
+          {
+            comprobante: "B970-00026239",
+            tipo: "03",
+            codigo: "2017",
+            dia: "2026-12-14",
+            importe: 153.5,
           },
         ],
         truncado: false,
@@ -154,6 +178,24 @@ describe("VistaFe", () => {
     });
     expect(enlace.getAttribute("href")).toBe(
       "#/intelisis-ufe?documento=110-00063776&id_venta=7541909",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Ver comprobantes:/ }));
+    await waitFor(() =>
+      expect(screen.getByText("B970-00026239")).toBeTruthy(),
+    );
+    expect(mocks.feIncidenciasDocumentos).toHaveBeenCalledWith(
+      "906BD4D14FCD6619A7DE2C4D8AA2999409A970CF15E4A3030587BC89014C326C",
+      expect.objectContaining({ desde: expect.any(String), hasta: expect.any(String) }),
+    );
+    expect(screen.getByText("Boleta de venta")).toBeTruthy();
+    expect(screen.getByText("2017")).toBeTruthy();
+    const dialogo = screen.getByRole("dialog");
+    const enlaceDoc = within(dialogo).getByRole("link", {
+      name: /Ver en Intelisis UFE/,
+    });
+    expect(enlaceDoc.getAttribute("href")).toBe(
+      "#/intelisis-ufe?documento=B970-00026239",
     );
   });
 });
@@ -267,6 +309,7 @@ describe("VistaPos", () => {
         total_eventos: 547120,
         items: [
           {
+            firma_hash: "A".repeat(64),
             firma: "No valid instance could be evaluated",
             tipo: "GraphQL",
             eventos: 427423,
@@ -276,6 +319,7 @@ describe("VistaPos", () => {
             ultima: "2026-12-14T04:10:00-05:00",
           },
           {
+            firma_hash: "B".repeat(64),
             firma: "no available server",
             tipo: "QR",
             eventos: 87,
@@ -288,6 +332,79 @@ describe("VistaPos", () => {
         truncado: false,
       }),
     );
+    mocks.posEnviosDetalle.mockResolvedValue({
+      ...envoltura([
+        {
+          dia: "2026-12-15",
+          sucursal: "104",
+          serie_numero: "BS12-00000293",
+          importe: 1707,
+        },
+        {
+          dia: "2026-12-11",
+          sucursal: "104",
+          serie_numero: "BS27-00000054",
+          importe: 99,
+        },
+      ]),
+      sucursal: "104",
+      truncado: true,
+    });
+    mocks.posFirmaDetalle.mockResolvedValue(
+      envoltura({
+        firma_hash: "B".repeat(64),
+        firma: "no available server",
+        tipo: "QR",
+        eventos: 87,
+        dias_activos: 2,
+        promedio_diario: 43.5,
+        primera: "2026-12-13T10:00:00-05:00",
+        ultima: "2026-12-14T04:10:00-05:00",
+        por_dia: [
+          {
+            dia: "2026-12-14",
+            eventos: 87,
+            primera: "2026-12-14T00:01:12-05:00",
+            ultima: "2026-12-14T04:10:00-05:00",
+          },
+        ],
+        articulos: [
+          {
+            pu_articulo: "ART-001",
+            eventos: 80,
+            primera: "2026-12-14T00:01:12-05:00",
+            ultima: "2026-12-14T04:10:00-05:00",
+          },
+        ],
+      }),
+    );
+    mocks.posBacklogDetalle.mockResolvedValue(
+      envoltura({
+        tipo: "U",
+        total: 4347,
+        truncado: true,
+        por_parametro: [
+          {
+            parametro: "Categoria",
+            eventos: 434,
+            articulos: 420,
+            primero: "2026-06-11T12:47:46-05:00",
+            ultimo: "2026-12-14T09:47:27-05:00",
+          },
+        ],
+        items: [
+          {
+            id: 557403,
+            sec: 557403,
+            tipo: "U",
+            fecha: "2026-06-11T12:47:46-05:00",
+            llave: "LG083001",
+            parametro: "Codigo_SKU",
+            valor: "LG083001",
+          },
+        ],
+      }),
+    );
 
     render(<VistaPos onAuthFailure={vi.fn()} tick={0} />);
 
@@ -297,20 +414,66 @@ describe("VistaPos", () => {
     expect(screen.getByText("Actualización (U)")).toBeTruthy();
     expect(screen.getByText(/Incremento de \+23 eventos/)).toBeTruthy();
     expect(screen.getByText("Sucursal 104")).toBeTruthy();
-    expect(
-      screen.getByText("No valid instance could be evaluated"),
-    ).toBeTruthy();
-
-    // Ocultar ruido conocido deja visibles solo los incidentes reales.
-    fireEvent.click(screen.getByRole("button", { name: "Ocultar ruido conocido" }));
     expect(screen.queryByText("No valid instance could be evaluated")).toBeNull();
     expect(screen.getByText("no available server")).toBeTruthy();
+    expect(screen.getByText(/Se excluyeron 1 registro de ruido conocido/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /ruido conocido/i })).toBeNull();
 
     const enlace = screen.getByRole("link", {
       name: /Abrir en Terminales/,
     });
     expect(enlace.getAttribute("href")).toMatch(
       /^#\/terminales\?desde=\d{4}-\d{2}-\d{2}&hasta=\d{4}-\d{2}-\d{2}$/,
+    );
+
+    // Detalle de la cola EventoD: qué campos y artículos están pendientes.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Ver detalle de la cola: Actualización \(U\)/,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText("LG083001").length).toBeGreaterThan(0),
+    );
+    expect(screen.getByText("Qué está pendiente por campo")).toBeTruthy();
+    expect(screen.getByText("Categoria")).toBeTruthy();
+    expect(
+      screen.getByText(/Se muestran los 1 eventos más antiguos de 4,347 pendientes/),
+    ).toBeTruthy();
+    expect(mocks.posBacklogDetalle).toHaveBeenCalledWith("U", { limit: 100 });
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar" }));
+    await waitFor(() =>
+      expect(screen.queryByText("Qué está pendiente por campo")).toBeNull(),
+    );
+
+    // Detalle del registro POS: evolución diaria y artículos afectados.
+    fireEvent.click(screen.getByRole("button", { name: /Ver detalle del registro/ }));
+    await waitFor(() =>
+      expect(screen.getByText("ART-001")).toBeTruthy(),
+    );
+    expect(screen.getByText("Evolución diaria")).toBeTruthy();
+    expect(screen.getByText("Días con actividad")).toBeTruthy();
+    expect(mocks.posFirmaDetalle).toHaveBeenCalledWith(
+      "B".repeat(64),
+      expect.objectContaining({ desde: expect.any(String), hasta: expect.any(String) }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar" }));
+
+    // Al pulsar la sucursal debe abrirse el detalle con los comprobantes
+    // (el backend devuelve la lista directamente en `datos`).
+    fireEvent.click(screen.getByText("Sucursal 104"));
+    await waitFor(() =>
+      expect(screen.getByText("BS12-00000293")).toBeTruthy(),
+    );
+    expect(screen.getByText("BS27-00000054")).toBeTruthy();
+    expect(
+      screen.getByText("2 comprobantes pendientes de envío a Intelisis"),
+    ).toBeTruthy();
+    expect(screen.getByText(/Lista truncada al límite de comprobantes/)).toBeTruthy();
+    expect(screen.queryByText("Sin comprobantes pendientes para esta sucursal.")).toBeNull();
+    expect(mocks.posEnviosDetalle).toHaveBeenCalledWith(
+      "104",
+      expect.objectContaining({ desde: expect.any(String), hasta: expect.any(String) }),
     );
   });
 });

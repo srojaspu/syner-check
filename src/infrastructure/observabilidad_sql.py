@@ -231,6 +231,7 @@ class ObservabilidadSqlAdapter:
         items = self._fetch(
             f"""
             SELECT TOP (?)
+                   firma_hash,
                    MAX(firma) AS firma,
                    MAX(estado) AS estado,
                    MAX(procesamiento) AS procesamiento,
@@ -256,6 +257,25 @@ class ObservabilidadSqlAdapter:
             "total_casos": int(totales.get("total_casos") or 0),
             "total_importe": float(totales.get("total_importe") or 0),
         }
+
+    def incidencia_fe_documentos(
+        self, desde: str, hasta: str, *, firma_hash: str, limit: int
+    ) -> list[dict[str, Any]]:
+        """Comprobantes individuales de una firma de incidencia en la ventana."""
+        return self._fetch(
+            """
+            SELECT TOP (?)
+                   comprobante,
+                   tipo,
+                   codigo,
+                   dia,
+                   CAST(importe AS decimal(18,2)) AS importe
+            FROM obs.fe_incidencia_doc
+            WHERE firma_hash = ? AND dia BETWEEN ? AND ?
+            ORDER BY dia DESC, importe DESC, comprobante
+            """,
+            (limit, firma_hash, desde, hasta),
+        )
 
     def diagnostico_fe(self, desde: str, hasta: str) -> dict[str, Any]:
         errores = self._fetch(
@@ -396,6 +416,50 @@ class ObservabilidadSqlAdapter:
             ),
         }
 
+    def backlog_pos_detalle(
+        self, tipo: str, *, limit: int
+    ) -> dict[str, Any]:
+        por_parametro = self._fetch(
+            """
+            SELECT parametro,
+                   COUNT(*) AS eventos,
+                   COUNT(DISTINCT llave) AS articulos,
+                   MIN(fecha_hora_s) AS primero,
+                   MAX(fecha_hora_s) AS ultimo
+            FROM obs.pos_evento_pendiente
+            WHERE tipo = ?
+            GROUP BY parametro
+            ORDER BY COUNT(*) DESC, parametro
+            """,
+            (tipo,),
+        )
+        total = self._scalar(
+            "SELECT COUNT(*) AS v FROM obs.pos_evento_pendiente WHERE tipo = ?",
+            (tipo,),
+        )
+        items = self._fetch(
+            """
+            SELECT TOP (?)
+                   id,
+                   sec,
+                   tipo,
+                   fecha_hora_s AS fecha,
+                   llave,
+                   parametro,
+                   valor
+            FROM obs.pos_evento_pendiente
+            WHERE tipo = ?
+            ORDER BY CASE WHEN fecha_hora_s IS NULL THEN 1 ELSE 0 END,
+                     fecha_hora_s ASC, sec ASC
+            """,
+            (limit, tipo),
+        )
+        return {
+            "por_parametro": por_parametro,
+            "items": items,
+            "total": int(total or 0),
+        }
+
     def envios_pos(self, desde: str, hasta: str) -> dict[str, Any]:
         por_sucursal = self._fetch(
             """
@@ -422,28 +486,24 @@ class ObservabilidadSqlAdapter:
         return {"por_sucursal": por_sucursal, "serie_diaria": serie}
 
     def envios_pos_detalle(
-        self, desde: str, hasta: str, sucursal: str
+        self, desde: str, hasta: str, sucursal: str, *, limit: int
     ) -> list[dict[str, Any]]:
         """Detalle de comprobantes pendientes por sucursal y rango.
 
-        Consulta la tabla origen en el servidor vinculado y devuelve los
-        documentos individuales (SerieNumero, CrossTotal, FechaDocumento)
-        para que el usuario pueda identificar el movimiento y corregirlo.
+        Lee ``obs.pos_envio_doc`` (mart), nunca el linked server en el request.
         """
         return self._fetch(
             """
-            SELECT CAST(FechaDocumento AS date) AS dia,
-                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 'ND'), 10) AS sucursal,
-                   SerieNumero,
-                   CAST(ISNULL(CrossTotal, 0) AS decimal(18,2)) AS importe
-            FROM [172.0.2.162].[PU_SynerPOS].[dbo].[MovSynerPos]
-            WHERE EnviadoIntelisis = '0'
-              AND FechaDocumento >= ?
-              AND FechaDocumento <  DATEADD(DAY, 1, ?)
-              AND LEFT(ISNULL(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 'ND'), 10) = ?
-            ORDER BY FechaDocumento DESC, SerieNumero
+            SELECT TOP (?)
+                   dia,
+                   sucursal,
+                   serie_numero AS SerieNumero,
+                   CAST(importe AS decimal(18,2)) AS importe
+            FROM obs.pos_envio_doc
+            WHERE sucursal = ? AND dia BETWEEN ? AND ?
+            ORDER BY dia DESC, serie_numero
             """,
-            (desde, hasta, sucursal),
+            (limit, sucursal, desde, hasta),
         )
 
     def firmas_pos(
@@ -452,6 +512,7 @@ class ObservabilidadSqlAdapter:
         items = self._fetch(
             """
             SELECT TOP (?)
+                   firma_hash,
                    MAX(firma) AS firma,
                    MAX(tipo) AS tipo,
                    SUM(eventos) AS eventos,
@@ -470,6 +531,34 @@ class ObservabilidadSqlAdapter:
             (desde, hasta),
         )
         return {"items": items, "total_eventos": int(total or 0)}
+
+    def firma_pos_detalle(
+        self, desde: str, hasta: str, firma_hash: str
+    ) -> dict[str, Any]:
+        por_dia = self._fetch(
+            """
+            SELECT dia, firma, tipo, eventos, primera, ultima
+            FROM obs.pos_firma
+            WHERE firma_hash = ? AND dia BETWEEN ? AND ?
+            ORDER BY dia
+            """,
+            (firma_hash, desde, hasta),
+        )
+        articulos = self._fetch(
+            """
+            SELECT TOP (10)
+                   pu_articulo,
+                   SUM(eventos) AS eventos,
+                   MIN(primera) AS primera,
+                   MAX(ultima) AS ultima
+            FROM obs.pos_firma_articulo
+            WHERE firma_hash = ? AND dia BETWEEN ? AND ?
+            GROUP BY pu_articulo
+            ORDER BY SUM(eventos) DESC, pu_articulo
+            """,
+            (firma_hash, desde, hasta),
+        )
+        return {"por_dia": por_dia, "articulos": articulos}
 
     # --- Libros / SIRE (fase 1.1) --------------------------------------------
     def libros(self, desde: str, hasta: str) -> dict[str, Any]:

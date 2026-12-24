@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   ArrowRight02Icon,
@@ -11,8 +11,11 @@ import {
   getObservabilidadFeDiagnostico,
   getObservabilidadFeEmbudo,
   getObservabilidadFeIncidencias,
+  getObservabilidadFeIncidenciaDocumentos,
   getObservabilidadFeSerie,
   type BloqueoFeItem,
+  type IncidenciaFeDocumentosDatos,
+  type IncidenciaFeItem,
 } from "../../api/observabilidad";
 import { useObservabilidadRecurso } from "../../hooks/useObservabilidadRecurso";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +27,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import {
   Table,
   TableBody,
@@ -48,7 +58,7 @@ import {
   fmtSegundos,
   rangoDeDias,
 } from "./formato";
-import { hrefIntelisisUfe } from "./rutas";
+import { enlaceIntelisisUfePeriodo, hrefIntelisisUfe } from "./rutas";
 
 function colorSegmentoEmbudo(
   estado: string | null,
@@ -76,6 +86,22 @@ function etiquetaSegmentoEmbudo(
   if (!est && !proc) return "Sin estado";
   if (!proc || est.toLowerCase() === proc.toLowerCase()) return est || proc;
   return `${est} · ${proc}`;
+}
+
+const TIPOS_COMPROBANTE: Record<string, string> = {
+  "01": "Factura",
+  "03": "Boleta de venta",
+  "07": "Nota de crédito",
+  "08": "Nota de débito",
+  "09": "Guía de remisión",
+  "20": "Comprobante de retención",
+  "40": "Comprobante de percepción",
+};
+
+function etiquetaTipoComprobante(tipo: string | null): string {
+  const clave = (tipo ?? "").trim();
+  if (!clave) return "—";
+  return TIPOS_COMPROBANTE[clave] ?? clave;
 }
 
 function TablaBloqueos({
@@ -191,7 +217,45 @@ export function VistaFe({
 }) {
   const [dias, setDias] = useState<DiasRango>(7);
   const [orden, setOrden] = useState<"importe" | "casos">("importe");
+  const [detalleIncidencia, setDetalleIncidencia] =
+    useState<IncidenciaFeItem | null>(null);
+  const [detalleAbierto, setDetalleAbierto] = useState(false);
+  const [detalleCargando, setDetalleCargando] = useState(false);
+  const [detalleDatos, setDetalleDatos] =
+    useState<IncidenciaFeDocumentosDatos | null>(null);
+  const detalleSolicitud = useRef(0);
   const rango = useMemo(() => rangoDeDias(dias), [dias]);
+
+  async function abrirDetalleIncidencia(item: IncidenciaFeItem) {
+    if (!item.firma_hash) {
+      toast.error("La incidencia no tiene identificador para consultar su detalle.");
+      return;
+    }
+    const solicitud = detalleSolicitud.current + 1;
+    detalleSolicitud.current = solicitud;
+    setDetalleIncidencia(item);
+    setDetalleDatos(null);
+    setDetalleCargando(true);
+    setDetalleAbierto(true);
+    try {
+      const res = await getObservabilidadFeIncidenciaDocumentos(
+        item.firma_hash,
+        rango,
+      );
+      if (detalleSolicitud.current === solicitud) {
+        setDetalleDatos(res.datos ?? null);
+      }
+    } catch {
+      if (detalleSolicitud.current === solicitud) {
+        toast.error("No se pudo cargar el detalle de comprobantes.");
+        setDetalleDatos(null);
+      }
+    } finally {
+      if (detalleSolicitud.current === solicitud) {
+        setDetalleCargando(false);
+      }
+    }
+  }
 
   const serie = useObservabilidadRecurso(
     (signal) => getObservabilidadFeSerie(rango, signal),
@@ -256,8 +320,8 @@ export function VistaFe({
     [datosSerie],
   );
 
-  const hrefUfePeriodo = useMemo(
-    () => hrefIntelisisUfe({ desde: rango.desde, hasta: rango.hasta }),
+  const enlaceUfePeriodo = useMemo(
+    () => enlaceIntelisisUfePeriodo(rango.desde, rango.hasta),
     [rango.desde, rango.hasta],
   );
 
@@ -579,19 +643,33 @@ export function VistaFe({
                 de incidencia con impacto económico.
               </CardDescription>
             </div>
-            {hrefUfePeriodo ? (
-              <a
-                href={hrefUfePeriodo}
-                className="inline-flex items-center gap-1 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+            {enlaceUfePeriodo.href ? (
+              <TooltipHint
+                content={
+                  enlaceUfePeriodo.acotado
+                    ? `Intelisis UFE admite hasta 31 días: se abrirá del ${fmtFechaCorta(
+                        enlaceUfePeriodo.desdeEfectivo,
+                      )} al ${fmtFechaCorta(enlaceUfePeriodo.hastaEfectivo)}.`
+                    : `Abrir Intelisis UFE del ${fmtFechaCorta(
+                        enlaceUfePeriodo.desdeEfectivo,
+                      )} al ${fmtFechaCorta(enlaceUfePeriodo.hastaEfectivo)}.`
+                }
+                align="end"
               >
-                Consultar período en Intelisis UFE
-                <HugeiconsIcon
-                  icon={ArrowRight02Icon}
-                  size={12}
-                  strokeWidth={2}
-                  aria-hidden
-                />
-              </a>
+                <a
+                  href={enlaceUfePeriodo.href}
+                  className="inline-flex items-center gap-1 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                >
+                  Consultar período en Intelisis UFE
+                  {enlaceUfePeriodo.acotado ? " (últimos 31 días)" : ""}
+                  <HugeiconsIcon
+                    icon={ArrowRight02Icon}
+                    size={12}
+                    strokeWidth={2}
+                    aria-hidden
+                  />
+                </a>
+              </TooltipHint>
             ) : null}
           </div>
         </CardHeader>
@@ -725,11 +803,14 @@ export function VistaFe({
                         </TableHead>
                         <TableHead scope="col">Primera</TableHead>
                         <TableHead scope="col">Última</TableHead>
+                        <TableHead scope="col" className="text-right">
+                          Detalle
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {datosIncidencias.items.map((item, indice) => (
-                        <TableRow key={`${item.firma}-${indice}`}>
+                        <TableRow key={`${item.firma_hash ?? item.firma}-${indice}`}>
                           <TableCell className="max-w-[440px] whitespace-normal font-medium">
                             {item.firma ?? "Sin detalle registrado"}
                           </TableCell>
@@ -763,6 +844,18 @@ export function VistaFe({
                           <TableCell className="tabular-nums">
                             {fmtFechaCorta(item.ultima)}
                           </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={!item.firma_hash}
+                              aria-label={`Ver comprobantes: ${item.firma ?? "incidencia"}`}
+                              onClick={() => void abrirDetalleIncidencia(item)}
+                            >
+                              Ver comprobantes
+                            </Button>
+                          </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -779,6 +872,133 @@ export function VistaFe({
           ) : null}
         </CardContent>
       </Card>
+
+      <Sheet
+        open={detalleAbierto}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            detalleSolicitud.current += 1;
+            setDetalleIncidencia(null);
+            setDetalleDatos(null);
+            setDetalleCargando(false);
+          }
+          setDetalleAbierto(nextOpen);
+        }}
+      >
+        <SheetContent side="right" className="w-full sm:max-w-4xl!">
+          <SheetHeader>
+            <SheetTitle>Comprobantes de la incidencia</SheetTitle>
+            <SheetDescription>
+              {detalleIncidencia?.firma ?? "Sin detalle registrado"}
+            </SheetDescription>
+          </SheetHeader>
+          {detalleCargando ? (
+            <div
+              role="status"
+              className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
+            >
+              <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary" />
+              <span>Cargando comprobantes…</span>
+            </div>
+          ) : !detalleDatos || detalleDatos.items.length === 0 ? (
+            <div className="flex items-center justify-center py-10 text-center text-muted-foreground">
+              Sin comprobantes asociados en el período seleccionado.
+            </div>
+          ) : (
+            <div className="max-h-[60vh] overflow-auto">
+              <Table>
+                <TableCaption className="sr-only">
+                  Comprobantes que componen la incidencia activa
+                </TableCaption>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">Comprobante</TableHead>
+                    <TableHead scope="col">Tipo</TableHead>
+                    <TableHead scope="col">Fecha</TableHead>
+                    <TableHead scope="col" className="text-right">
+                      Monto S/
+                    </TableHead>
+                    <TableHead scope="col">Código</TableHead>
+                    <TableHead scope="col" className="text-right">
+                      Trazabilidad
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {detalleDatos.items.map((doc, indice) => {
+                    const href = hrefIntelisisUfe({
+                      documento: doc.comprobante,
+                    });
+                    return (
+                      <TableRow
+                        key={`${doc.comprobante}-${doc.tipo ?? ""}-${indice}`}
+                      >
+                        <TableCell className="font-mono text-sm">
+                          {doc.comprobante || "—"}
+                        </TableCell>
+                        <TableCell>
+                          {etiquetaTipoComprobante(doc.tipo)}
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          {doc.dia ? fmtFechaCorta(doc.dia) : "—"}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {formatMoney(doc.importe, "PEN")}
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          {doc.codigo ?? "—"}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {href ? (
+                            <a
+                              href={href}
+                              className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              Ver en Intelisis UFE
+                              <HugeiconsIcon
+                                icon={ArrowRight02Icon}
+                                size={12}
+                                strokeWidth={2}
+                                aria-hidden
+                              />
+                            </a>
+                          ) : (
+                            "—"
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+              <div className="mt-4 flex flex-wrap items-center justify-end gap-3 text-xs text-muted-foreground">
+                <span>
+                  {plural(
+                    detalleDatos.items.length,
+                    "comprobante",
+                    "comprobantes",
+                  )}
+                </span>
+                <span>
+                  Importe total:{" "}
+                  {formatMoney(
+                    detalleDatos.items.reduce(
+                      (suma, doc) => suma + (doc.importe ?? 0),
+                      0,
+                    ),
+                    "PEN",
+                  )}
+                </span>
+              </div>
+              {detalleDatos.truncado ? (
+                <p className="mt-2 text-right text-xs text-muted-foreground">
+                  Lista truncada al límite de comprobantes consultados.
+                </p>
+              ) : null}
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

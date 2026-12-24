@@ -268,6 +268,34 @@ BEGIN
     CREATE INDEX ix_fe_incidencia_firma ON obs.fe_incidencia (firma_hash, dia);
 END;
 
+-- Detalle documental de cada incidencia activa (mismo grano que el portal, un
+-- comprobante por fila). Permite abrir el motivo y ver qué comprobantes
+-- corregir; comparte firma_hash con obs.fe_incidencia. Solo cargas Activa = 1.
+IF OBJECT_ID(N'obs.fe_incidencia_doc', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.fe_incidencia_doc (
+        dia            date           NOT NULL,
+        firma_hash     char(64)       NOT NULL,
+        comprobante    varchar(40)    NOT NULL,
+        tipo           char(2)        NOT NULL,
+        codigo         nvarchar(100)  NULL,
+        importe        decimal(18,2)  NOT NULL CONSTRAINT df_fe_inc_doc_imp DEFAULT 0,
+        estado         nvarchar(150)  NOT NULL,
+        procesamiento  nvarchar(150)  NOT NULL,
+        CONSTRAINT pk_fe_incidencia_doc PRIMARY KEY (dia, firma_hash, tipo, comprobante)
+    );
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ix_fe_incidencia_doc_firma'
+      AND object_id = OBJECT_ID(N'obs.fe_incidencia_doc')
+)
+BEGIN
+    CREATE INDEX ix_fe_incidencia_doc_firma
+        ON obs.fe_incidencia_doc (firma_hash, dia);
+END;
+
 IF OBJECT_ID(N'obs.fe_reenvio_dia', N'U') IS NULL
 BEGIN
     CREATE TABLE obs.fe_reenvio_dia (
@@ -379,6 +407,52 @@ BEGIN
     );
 END;
 
+-- Snapshot actual de eventos EventoD pendientes (Estatus='P'): permite ver
+-- qué artículo, campo y valor están esperando sincronización sin consultar el
+-- linked server en el request web. `EventoD.ID` se repite entre eventos, así
+-- que la clave única es `Sec` (secuencia del evento).
+IF OBJECT_ID(N'obs.pos_evento_pendiente', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.pos_evento_pendiente (
+        id            int           NULL,
+        tipo          char(1)       NOT NULL,
+        sec           int           NOT NULL,
+        fecha_hora_s  datetime2(3)  NULL,
+        llave         nvarchar(100) NOT NULL,
+        parametro     nvarchar(80)  NOT NULL,
+        valor         nvarchar(200) NULL,
+        CONSTRAINT pk_pos_evento_pendiente PRIMARY KEY (sec)
+    );
+END
+ELSE IF EXISTS (
+    SELECT 1
+    FROM sys.index_columns ic
+    JOIN sys.indexes i
+      ON i.object_id = ic.object_id AND i.index_id = ic.index_id
+    JOIN sys.columns c
+      ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+    WHERE i.name = N'pk_pos_evento_pendiente'
+      AND i.object_id = OBJECT_ID(N'obs.pos_evento_pendiente')
+      AND c.name = N'id'
+)
+BEGIN
+    -- Migración idempotente desde la primera versión (PK por `id` duplicado).
+    DELETE FROM obs.pos_evento_pendiente;
+    ALTER TABLE obs.pos_evento_pendiente DROP CONSTRAINT pk_pos_evento_pendiente;
+    ALTER TABLE obs.pos_evento_pendiente ALTER COLUMN sec int NOT NULL;
+    ALTER TABLE obs.pos_evento_pendiente ADD CONSTRAINT pk_pos_evento_pendiente PRIMARY KEY (sec);
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ix_pos_evento_pendiente_tipo_fecha'
+      AND object_id = OBJECT_ID(N'obs.pos_evento_pendiente')
+)
+BEGIN
+    CREATE INDEX ix_pos_evento_pendiente_tipo_fecha
+        ON obs.pos_evento_pendiente (tipo, fecha_hora_s);
+END;
+
 IF OBJECT_ID(N'obs.pos_envio_dia', N'U') IS NULL
 BEGIN
     CREATE TABLE obs.pos_envio_dia (
@@ -389,6 +463,31 @@ BEGIN
         importe      decimal(18,2)  NOT NULL CONSTRAINT df_pos_imp  DEFAULT 0, -- SUM(CrossTotal)
         CONSTRAINT pk_pos_envio_dia PRIMARY KEY (dia, sucursal)
     );
+END;
+
+-- Detalle simple por comprobante pendiente de envío (una fila por día,
+-- sucursal y SerieNumero). Lo lee el drill-down de la vista POS desde el mart;
+-- el request web nunca consulta el linked server. Mismo predicado y ventana
+-- que obs.pos_envio_dia.
+IF OBJECT_ID(N'obs.pos_envio_doc', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.pos_envio_doc (
+        dia           date           NOT NULL,
+        sucursal      varchar(10)    NOT NULL CONSTRAINT df_pos_doc_suc DEFAULT 'ND',
+        serie_numero  varchar(100)   NOT NULL,
+        importe       decimal(18,2)  NOT NULL CONSTRAINT df_pos_doc_imp DEFAULT 0,
+        CONSTRAINT pk_pos_envio_doc PRIMARY KEY (dia, sucursal, serie_numero)
+    );
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ix_pos_envio_doc_suc_dia'
+      AND object_id = OBJECT_ID(N'obs.pos_envio_doc')
+)
+BEGIN
+    CREATE INDEX ix_pos_envio_doc_suc_dia
+        ON obs.pos_envio_doc (sucursal, dia);
 END;
 
 IF OBJECT_ID(N'obs.pos_firma', N'U') IS NULL
@@ -403,6 +502,31 @@ BEGIN
         ultima      datetime2(3)  NULL,
         CONSTRAINT pk_pos_firma PRIMARY KEY (dia, firma_hash)
     );
+END;
+
+-- Top 5 artículos (puArticulo) por firma y día: permite al usuario identificar
+-- qué productos corrigen una firma no ruidosa sin exponer mensajes crudos.
+IF OBJECT_ID(N'obs.pos_firma_articulo', N'U') IS NULL
+BEGIN
+    CREATE TABLE obs.pos_firma_articulo (
+        dia          date          NOT NULL,
+        firma_hash   char(64)      NOT NULL,
+        pu_articulo  nvarchar(100) NOT NULL,
+        eventos      int           NOT NULL,
+        primera      datetime2(3)  NULL,
+        ultima       datetime2(3)  NULL,
+        CONSTRAINT pk_pos_firma_articulo PRIMARY KEY (dia, firma_hash, pu_articulo)
+    );
+END;
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE name = N'ix_pos_firma_articulo_firma_dia'
+      AND object_id = OBJECT_ID(N'obs.pos_firma_articulo')
+)
+BEGIN
+    CREATE INDEX ix_pos_firma_articulo_firma_dia
+        ON obs.pos_firma_articulo (firma_hash, dia);
 END;
 
 -- -----------------------------------------------------------------------------
@@ -736,6 +860,50 @@ BEGIN
                      src.casos, src.importe)
         WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde THEN DELETE;
 
+        ;WITH origen_doc AS (
+            SELECT CAST(p.Emision AS date) AS dia,
+                   obs.fn_firma(COALESCE(
+                       CASE WHEN ISJSON(p.Respuesta) = 1 THEN JSON_VALUE(p.Respuesta, '$[0].message') END,
+                       NULLIF(LTRIM(RTRIM(p.Respuesta)), N''),
+                       NULLIF(LTRIM(RTRIM(p.Observacion)), N''),
+                       N'(sin respuesta)')) AS firma,
+                   ISNULL(NULLIF(LTRIM(RTRIM(p.Estado)), N''), N'(sin estado)')      AS estado,
+                   ISNULL(NULLIF(LTRIM(RTRIM(p.Procesamiento)), N''), N'(sin proc)') AS procesamiento,
+                   ISNULL(p.Comprobante, '') AS comprobante,
+                   ISNULL(p.Tipo, '')        AS tipo,
+                   p.Codigo                  AS codigo,
+                   ISNULL(p.Total, 0)        AS importe
+            FROM PUnidas.dbo.FE_Portal p
+            JOIN PUnidas.dbo.FE_Carga c ON c.ID = p.CargaID
+            WHERE c.Activa = 1 AND p.Emision >= @desde
+              AND (p.Estado IN (N'Incidencia', N'Excepción')
+                   OR p.Procesamiento LIKE N'%Incidencia%'
+                   OR p.Procesamiento LIKE N'%Excepci%')
+        ), doc AS (
+            SELECT dia,
+                   CONVERT(char(64), HASHBYTES('SHA2_256', firma), 2) AS firma_hash,
+                   comprobante,
+                   tipo,
+                   MAX(codigo) AS codigo,
+                   CAST(SUM(importe) AS decimal(18,2)) AS importe,
+                   MIN(estado) AS estado,
+                   MIN(procesamiento) AS procesamiento
+            FROM origen_doc
+            GROUP BY dia, firma, comprobante, tipo
+        )
+        MERGE obs.fe_incidencia_doc AS dst
+        USING doc AS src
+           ON dst.dia = src.dia AND dst.firma_hash = src.firma_hash
+          AND dst.tipo = src.tipo AND dst.comprobante = src.comprobante
+        WHEN MATCHED THEN UPDATE SET
+             codigo = src.codigo, importe = src.importe,
+             estado = src.estado, procesamiento = src.procesamiento
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (dia, firma_hash, comprobante, tipo, codigo, importe, estado, procesamiento)
+             VALUES (src.dia, src.firma_hash, src.comprobante, src.tipo,
+                     src.codigo, src.importe, src.estado, src.procesamiento)
+        WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde THEN DELETE;
+
         MERGE obs.watermark AS w
         USING (SELECT 'fe_portal' AS fuente) AS s ON w.fuente = s.fuente
         WHEN MATCHED THEN UPDATE SET ultima_fecha = CAST(SYSDATETIME() AS date), actualizado = SYSDATETIME()
@@ -985,18 +1153,28 @@ BEGIN
     DECLARE @desde_firma datetime2(3);
     DECLARE @hasta_firma datetime2(3) = CAST(@hasta AS datetime2(3));
 
-    -- 1) Snapshot diario del backlog EventoD
+    -- 1) Snapshot diario del backlog EventoD + detalle de pendientes
     SET @inicio = SYSDATETIME();
     BEGIN TRY
+        SELECT ID,
+               CAST(ISNULL(Tipo, '?') AS char(1)) AS tipo,
+               Sec,
+               FechaHoraS AS fecha_hora_s,
+               LEFT(ISNULL(CAST(Llave AS nvarchar(4000)), N''), 100) AS llave,
+               LEFT(ISNULL(CAST(Parametro AS nvarchar(4000)), N''), 80) AS parametro,
+               LEFT(ISNULL(CAST(Valor AS nvarchar(4000)), N''), 200) AS valor
+        INTO #evento_pendiente
+        FROM [172.0.2.162].[PU_SynerPOS].[dbo].[EventoD]
+        WHERE Estatus = 'P';
+
         ;WITH snap AS (
             SELECT @hoy AS dia,
-                   CAST(ISNULL(Tipo, '?') AS char(1)) AS tipo,
+                   tipo,
                    CAST(COUNT_BIG(*) AS int) AS pendientes,
-                   MIN(FechaHoraS) AS mas_antiguo,
-                   DATEDIFF(DAY, MIN(FechaHoraS), SYSDATETIME()) AS dias_max
-            FROM [172.0.2.162].[PU_SynerPOS].[dbo].[EventoD]
-            WHERE Estatus = 'P'
-            GROUP BY CAST(ISNULL(Tipo, '?') AS char(1))
+                   MIN(fecha_hora_s) AS mas_antiguo,
+                   DATEDIFF(DAY, MIN(fecha_hora_s), SYSDATETIME()) AS dias_max
+            FROM #evento_pendiente
+            GROUP BY tipo
         )
         MERGE obs.pos_evento_backlog AS dst
         USING snap AS src
@@ -1010,6 +1188,25 @@ BEGIN
              VALUES (src.dia, src.tipo, src.pendientes, src.mas_antiguo, src.dias_max)
         WHEN NOT MATCHED BY SOURCE AND dst.dia = @hoy THEN DELETE;
         SET @filas = @@ROWCOUNT;
+
+        MERGE obs.pos_evento_pendiente AS dst
+        USING #evento_pendiente AS src
+           ON dst.sec = src.sec
+        WHEN MATCHED THEN UPDATE SET
+             id = src.id,
+             tipo = src.tipo,
+             fecha_hora_s = src.fecha_hora_s,
+             llave = src.llave,
+             parametro = src.parametro,
+             valor = src.valor
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (id, tipo, sec, fecha_hora_s, llave, parametro, valor)
+             VALUES (src.id, src.tipo, src.sec, src.fecha_hora_s,
+                     src.llave, src.parametro, src.valor)
+        WHEN NOT MATCHED BY SOURCE THEN DELETE;
+        SET @filas += @@ROWCOUNT;
+
+        DROP TABLE #evento_pendiente;
 
         MERGE obs.watermark AS w
         USING (SELECT 'pos_backlog' AS fuente) AS s ON w.fuente = s.fuente
@@ -1026,29 +1223,31 @@ BEGIN
                 DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
     END CATCH;
 
-    -- 2) No enviados a Intelisis por día y sucursal
+    -- 2) No enviados a Intelisis por día/sucursal + detalle por comprobante
     SET @inicio = SYSDATETIME();
     BEGIN TRY
         SET @desde_envio = COALESCE(
             (SELECT CAST(DATEADD(DAY, -7, ultima_fecha) AS date) FROM obs.watermark WHERE fuente = 'pos_envio'),
             CAST(DATEADD(DAY, -90, SYSDATETIME()) AS date));
 
-        ;WITH base AS (
-            SELECT CAST(FechaDocumento AS date) AS dia,
-                   LEFT(ISNULL(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 'ND'), 10) AS sucursal,
-                   SerieNumero,
-                   CrossTotal
-            FROM [172.0.2.162].[PU_SynerPOS].[dbo].[MovSynerPos]
-            WHERE EnviadoIntelisis = '0'
-              AND FechaDocumento >= @desde_envio
-              AND FechaDocumento <  @hasta
-        ), envios AS (
+        -- Un solo viaje al linked server alimenta el agregado y el detalle.
+        SELECT CAST(FechaDocumento AS date) AS dia,
+               LEFT(ISNULL(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 'ND'), 10) AS sucursal,
+               LEFT(ISNULL(SerieNumero, ''), 100) AS serie_numero,
+               ISNULL(CrossTotal, 0) AS importe
+        INTO #pos_envio
+        FROM [172.0.2.162].[PU_SynerPOS].[dbo].[MovSynerPos]
+        WHERE EnviadoIntelisis = '0'
+          AND FechaDocumento >= @desde_envio
+          AND FechaDocumento <  @hasta;
+
+        ;WITH envios AS (
             SELECT dia,
                    sucursal,
                    CAST(COUNT_BIG(*) AS int) AS no_enviados,
-                   COUNT(DISTINCT SerieNumero) AS documentos,
-                   CAST(SUM(ISNULL(CrossTotal, 0)) AS decimal(18,2)) AS importe
-            FROM base
+                   COUNT(DISTINCT serie_numero) AS documentos,
+                   CAST(SUM(importe) AS decimal(18,2)) AS importe
+            FROM #pos_envio
             GROUP BY dia, sucursal
         )
         MERGE obs.pos_envio_dia AS dst
@@ -1063,6 +1262,28 @@ BEGIN
              VALUES (src.dia, src.sucursal, src.no_enviados, src.documentos, src.importe)
         WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde_envio AND dst.dia < @hasta THEN DELETE;
         SET @filas = @@ROWCOUNT;
+
+        ;WITH docs AS (
+            SELECT dia,
+                   sucursal,
+                   serie_numero,
+                   CAST(SUM(importe) AS decimal(18,2)) AS importe
+            FROM #pos_envio
+            GROUP BY dia, sucursal, serie_numero
+        )
+        MERGE obs.pos_envio_doc AS dst
+        USING docs AS src
+           ON dst.dia = src.dia
+          AND dst.sucursal = src.sucursal
+          AND dst.serie_numero = src.serie_numero
+        WHEN MATCHED THEN UPDATE SET importe = src.importe
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (dia, sucursal, serie_numero, importe)
+             VALUES (src.dia, src.sucursal, src.serie_numero, src.importe)
+        WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde_envio AND dst.dia < @hasta THEN DELETE;
+        SET @filas += @@ROWCOUNT;
+
+        DROP TABLE #pos_envio;
 
         MERGE obs.watermark AS w
         USING (SELECT 'pos_envio' AS fuente) AS s ON w.fuente = s.fuente
@@ -1085,29 +1306,25 @@ BEGIN
         SET @desde_firma = COALESCE(
             (SELECT DATEADD(DAY, -1, CAST(ultima_fecha AS datetime2(3)))
              FROM obs.watermark WHERE fuente = 'pos_firma'),
-            DATEADD(DAY, -2, CAST(SYSDATETIME() AS datetime2(3))));
+            DATEADD(DAY, -7, CAST(SYSDATETIME() AS datetime2(3))));
 
-        ;WITH origen AS (
-            SELECT CAST(fecha AS date) AS dia,
-                   LEFT(CAST(COALESCE(
-                       CASE WHEN ISJSON(mensaje) = 1
-                            THEN COALESCE(JSON_VALUE(mensaje, '$[0].message'),
-                                          JSON_VALUE(mensaje, '$'))
-                       END,
-                       NULLIF(LTRIM(RTRIM(CAST(mensaje AS nvarchar(max)))), N''),
-                       N'(sin mensaje)') AS nvarchar(max)), 400) AS mensaje,
-                   NULLIF(LEFT(ISNULL(CAST(tipo AS varchar(40)), ''), 40), '') AS tipo,
-                   fecha
-            FROM [172.0.2.162].[PU_SynerPOS].[dbo].[SynerLogPU]
-            WHERE fecha >= @desde_firma
-              AND fecha <  @hasta_firma
-        ), norm AS (
-            SELECT dia,
-                   obs.fn_firma(mensaje) AS firma,
-                   tipo,
-                   fecha
-            FROM origen
-        ), agr AS (
+        SELECT CAST(fecha AS date) AS dia,
+               obs.fn_firma(LEFT(CAST(COALESCE(
+                   CASE WHEN ISJSON(mensaje) = 1
+                        THEN COALESCE(JSON_VALUE(mensaje, '$[0].message'),
+                                      JSON_VALUE(mensaje, '$'))
+                   END,
+                   NULLIF(LTRIM(RTRIM(CAST(mensaje AS nvarchar(max)))), N''),
+                   N'(sin mensaje)') AS nvarchar(max)), 400)) AS firma,
+               NULLIF(LEFT(ISNULL(CAST(tipo AS varchar(40)), ''), 40), '') AS tipo,
+               NULLIF(LEFT(LTRIM(RTRIM(CAST(puArticulo AS nvarchar(100)))), 100), N'') AS pu_articulo,
+               fecha
+        INTO #pos_firma_norm
+        FROM [172.0.2.162].[PU_SynerPOS].[dbo].[SynerLogPU]
+        WHERE fecha >= @desde_firma
+          AND fecha <  @hasta_firma;
+
+        ;WITH agr AS (
             SELECT dia,
                    CONVERT(char(64), HASHBYTES('SHA2_256', firma), 2) AS firma_hash,
                    MAX(firma) AS firma,
@@ -1115,7 +1332,7 @@ BEGIN
                    CAST(COUNT_BIG(*) AS int) AS eventos,
                    MIN(fecha) AS primera,
                    MAX(fecha) AS ultima
-            FROM norm
+            FROM #pos_firma_norm
             GROUP BY dia, firma
         )
         MERGE obs.pos_firma AS dst
@@ -1135,6 +1352,50 @@ BEGIN
              AND dst.dia >= CAST(@desde_firma AS date)
              AND dst.dia <  CAST(@hasta_firma AS date) THEN DELETE;
         SET @filas = @@ROWCOUNT;
+
+        ;WITH art_counts AS (
+            SELECT dia,
+                   firma,
+                   pu_articulo,
+                   CAST(COUNT_BIG(*) AS int) AS eventos,
+                   MIN(fecha) AS primera,
+                   MAX(fecha) AS ultima
+            FROM #pos_firma_norm
+            WHERE pu_articulo IS NOT NULL
+            GROUP BY dia, firma, pu_articulo
+        ), art AS (
+            SELECT dia,
+                   CONVERT(char(64), HASHBYTES('SHA2_256', firma), 2) AS firma_hash,
+                   pu_articulo,
+                   eventos,
+                   primera,
+                   ultima,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY dia, firma
+                       ORDER BY eventos DESC, pu_articulo
+                   ) AS rn
+            FROM art_counts
+        )
+        MERGE obs.pos_firma_articulo AS dst
+        USING (SELECT dia, firma_hash, pu_articulo, eventos, primera, ultima
+               FROM art WHERE rn <= 5) AS src
+           ON dst.dia = src.dia
+          AND dst.firma_hash = src.firma_hash
+          AND dst.pu_articulo = src.pu_articulo
+        WHEN MATCHED THEN UPDATE SET
+             eventos = src.eventos,
+             primera = src.primera,
+             ultima = src.ultima
+        WHEN NOT MATCHED BY TARGET THEN INSERT
+             (dia, firma_hash, pu_articulo, eventos, primera, ultima)
+             VALUES (src.dia, src.firma_hash, src.pu_articulo,
+                     src.eventos, src.primera, src.ultima)
+        WHEN NOT MATCHED BY SOURCE
+             AND dst.dia >= CAST(@desde_firma AS date)
+             AND dst.dia <  CAST(@hasta_firma AS date) THEN DELETE;
+        SET @filas += @@ROWCOUNT;
+
+        DROP TABLE #pos_firma_norm;
 
         MERGE obs.watermark AS w
         USING (SELECT 'pos_firma' AS fuente) AS s ON w.fuente = s.fuente
@@ -1648,6 +1909,7 @@ BEGIN
     DELETE FROM obs.fe_error_dia     WHERE dia < @corte_agg;
     DELETE FROM obs.fe_portal_dia    WHERE dia < @corte_agg;
     DELETE FROM obs.fe_incidencia    WHERE dia < @corte_agg;
+    DELETE FROM obs.fe_incidencia_doc WHERE dia < @corte_agg;
     DELETE FROM obs.fe_reenvio_dia   WHERE dia < @corte_agg;
     DELETE FROM obs.sunat_uso_dia    WHERE dia < @corte_agg;
     DELETE FROM obs.sunat_trabajo    WHERE ISNULL(solicitado, CAST('1900-01-01' AS datetime2(3))) < @corte_agg;
@@ -1655,7 +1917,9 @@ BEGIN
     DELETE FROM obs.libro_ple        WHERE ISNULL(inicio, CAST('1900-01-01' AS datetime2(3))) < @corte_agg;
     DELETE FROM obs.pos_evento_backlog WHERE dia < @corte_agg;
     DELETE FROM obs.pos_envio_dia    WHERE dia < @corte_agg;
+    DELETE FROM obs.pos_envio_doc    WHERE dia < @corte_agg;
     DELETE FROM obs.pos_firma        WHERE dia < @corte_agg;
+    DELETE FROM obs.pos_firma_articulo WHERE dia < @corte_agg;
     DELETE FROM obs.almacen_lote_dia WHERE dia < @corte_agg;
     DELETE FROM obs.acceso_login_dia WHERE dia < @corte_agg;
 END;
@@ -1703,29 +1967,33 @@ AS
 WITH hoy AS (
     -- Ventana de 7 días calendario inclusivos (hoy y los 6 anteriores):
     -- es la misma que usa `comparativa()` en el adaptador para los deltas.
+    -- d_30 alinea el conteo PLE con el rango por defecto de la vista Libros.
     SELECT CAST(SYSDATETIME() AS date) AS d_hoy,
-           CAST(DATEADD(DAY, -6, SYSDATETIME()) AS date) AS d_7
-), fe_hoy AS (
-    SELECT SUM(ejecuciones) AS ejecuciones,
-           SUM(CASE WHEN estado = 'ERROR' THEN ejecuciones ELSE 0 END) AS errores,
-           SUM(CASE WHEN estado = 'OMITIDO_VALIDACION' THEN ejecuciones ELSE 0 END) AS omitidos,
-           SUM(CASE WHEN estado = 'PROCESANDO' THEN ejecuciones ELSE 0 END) AS en_proceso,
-           CAST(SUM(ms_suma) / NULLIF(SUM(con_duracion), 0) AS int) AS ms_prom,
-           MAX(ms_max) AS ms_max,
-           MAX(ultimo) AS ultimo
+           CAST(DATEADD(DAY, -6, SYSDATETIME()) AS date) AS d_7,
+           CAST(DATEADD(DAY, -29, SYSDATETIME()) AS date) AS d_30
+), fe_7d AS (
+    SELECT SUM(f.ejecuciones) AS ejecuciones,
+           SUM(CASE WHEN f.estado = 'ERROR' THEN f.ejecuciones ELSE 0 END) AS errores,
+           SUM(CASE WHEN f.estado = 'OMITIDO_VALIDACION' THEN f.ejecuciones ELSE 0 END) AS omitidos,
+           SUM(CASE WHEN f.estado = 'PROCESANDO' THEN f.ejecuciones ELSE 0 END) AS en_proceso,
+           CAST(SUM(f.ms_suma) / NULLIF(SUM(f.con_duracion), 0) AS int) AS ms_prom,
+           MAX(f.ms_max) AS ms_max,
+           MAX(f.ultimo) AS ultimo
     FROM obs.fe_ejecucion_dia f
     CROSS JOIN hoy h
-    WHERE f.dia = h.d_hoy
+    WHERE f.dia BETWEEN h.d_7 AND h.d_hoy
 ), fe_portal_riesgo AS (
-    SELECT SUM(casos) AS incidencias_activas,
-           CAST(SUM(importe) AS decimal(18,2)) AS importe_riesgo
-    FROM obs.fe_incidencia
+    SELECT SUM(i.casos) AS incidencias_activas,
+           CAST(SUM(i.importe) AS decimal(18,2)) AS importe_riesgo
+    FROM obs.fe_incidencia i
+    CROSS JOIN hoy h
+    WHERE i.dia BETWEEN h.d_7 AND h.d_hoy
 ), sunat_7d AS (
     SELECT SUM(llamadas) AS llamadas,
            SUM(CASE WHEN codigo = 429 THEN llamadas ELSE 0 END) AS llamadas_429
     FROM obs.sunat_uso_dia u
     CROSS JOIN hoy h
-    WHERE u.dia >= h.d_7
+    WHERE u.dia BETWEEN h.d_7 AND h.d_hoy
 ), sunat_tr_7d AS (
     SELECT SUM(CASE WHEN estado = 'COMPLETADO_ERROR' THEN 1 ELSE 0 END) AS trabajos_error,
            SUM(CAST(ISNULL(total, 0) AS bigint)) AS docs_total,
@@ -1733,6 +2001,7 @@ WITH hoy AS (
     FROM obs.sunat_trabajo t
     CROSS JOIN hoy h
     WHERE t.solicitado >= h.d_7
+      AND t.solicitado < DATEADD(DAY, 1, CAST(h.d_hoy AS datetime2(3)))
 ), pos_b AS (
     SELECT SUM(pendientes) AS pendientes,
            MAX(dias_max) AS mas_antiguo_dias
@@ -1748,7 +2017,7 @@ WITH hoy AS (
            COUNT(DISTINCT CASE WHEN documentos > 0 THEN sucursal END) AS sucursales_afectadas
     FROM obs.pos_envio_dia e
     CROSS JOIN hoy h
-    WHERE e.dia >= h.d_7
+    WHERE e.dia BETWEEN h.d_7 AND h.d_hoy
 ), wrk AS (
     SELECT TOP (1) estado, min_sin_latido, diario_activo
     FROM obs.fe_worker_estado
@@ -1776,7 +2045,10 @@ SELECT
     ISNULL(pe.no_enviados_docs, 0)     AS pos_no_enviados_docs,
     ISNULL(pe.no_enviados_importe, 0)  AS pos_no_enviados_importe,
     ISNULL(pe.sucursales_afectadas, 0) AS pos_sucursales_afectadas,
-    (SELECT COUNT(*) FROM obs.libro_ple WHERE estado LIKE '%ERROR%') AS libros_ple_error,
+    (SELECT COUNT(*) FROM obs.libro_ple
+     WHERE estado LIKE '%ERROR%'
+       AND CAST(inicio AS date) BETWEEN
+           (SELECT d_30 FROM hoy) AND (SELECT d_hoy FROM hoy)) AS libros_ple_error,
     (SELECT COUNT(*) FROM obs.sire_carga WHERE estado = N'Procesando') AS libros_sire_estancadas,
     w.estado                   AS worker_estado,
     w.min_sin_latido           AS worker_min_sin_latido,
@@ -1788,7 +2060,7 @@ SELECT
     (SELECT COUNT(*) FROM obs.frescura WHERE estado = 'atrasado' OR etl_estado = 'ERROR')       AS fuentes_degradadas,
     (SELECT ISNULL(MAX(id), 0) FROM obs.etl_ejecucion WHERE estado = 'OK')                      AS etl_version
 FROM (SELECT 1 AS k) anchor
-LEFT JOIN fe_hoy fe ON 1 = 1
+LEFT JOIN fe_7d fe ON 1 = 1
 LEFT JOIN fe_portal_riesgo pr ON 1 = 1
 LEFT JOIN sunat_7d su ON 1 = 1
 LEFT JOIN sunat_tr_7d st ON 1 = 1

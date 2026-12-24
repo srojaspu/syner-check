@@ -27,9 +27,11 @@ from src.domain.observabilidad import (
     DEFAULT_RANGE_DAYS,
     FRESCURA_MART_STALE_MIN,
     validar_estado_alerta,
+    validar_firma_hash,
     validar_limit,
     validar_orden_incidencia,
     validar_rango,
+    validar_tipo_evento_pos,
 )
 from src.domain.pos_logs import LIMA_TZ
 from src.infrastructure.observabilidad_sql import ObservabilidadSqlAdapter
@@ -334,6 +336,26 @@ def fe_incidencias(
     )
 
 
+def fe_incidencia_documentos(
+    desde: str | None,
+    hasta: str | None,
+    firma_hash: str,
+    *,
+    limit: Any = None,
+) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    hash_v = validar_firma_hash(firma_hash)
+    limite = validar_limit(limit, default=100)
+    return _envolver(
+        "fe.incidencia_documentos",
+        ventana,
+        lambda reader: casos.documentos_incidencia_fe(
+            reader, inicio, fin, firma_hash=hash_v, limit=limite
+        ),
+        cache_params={**ventana, "firma_hash": hash_v, "limit": limite},
+    )
+
+
 def fe_diagnostico(desde: str | None, hasta: str | None) -> dict[str, Any]:
     inicio, fin, ventana = _rango(desde, hasta)
     return _envolver(
@@ -376,6 +398,21 @@ def pos_backlog(desde: str | None, hasta: str | None) -> dict[str, Any]:
     )
 
 
+def pos_backlog_detalle(
+    tipo: str, *, limit: Any = None
+) -> dict[str, Any]:
+    tipo_v = validar_tipo_evento_pos(tipo)
+    limite = validar_limit(limit, default=100)
+    return _envolver(
+        "pos.backlog_detalle",
+        None,
+        lambda reader: casos.detalle_backlog_pos(
+            reader, tipo=tipo_v, limit=limite
+        ),
+        cache_params={"tipo": tipo_v, "limit": limite},
+    )
+
+
 def pos_envios(desde: str | None, hasta: str | None) -> dict[str, Any]:
     inicio, fin, ventana = _rango(desde, hasta)
     return _envolver(
@@ -386,11 +423,16 @@ def pos_envios(desde: str | None, hasta: str | None) -> dict[str, Any]:
 
 
 def pos_envios_detalle(
-    desde: str | None, hasta: str | None, sucursal: str
+    desde: str | None,
+    hasta: str | None,
+    sucursal: str,
+    *,
+    limit: Any = None,
 ) -> dict[str, Any]:
     inicio, fin, ventana = _rango(desde, hasta)
     if not sucursal or not sucursal.strip():
         raise HTTPException(400, "Sucursal es requerida.")
+    limite = validar_limit(limit, default=100)
     sucursal_norm = sucursal.strip()[:10]
     reader, cache = _deps()
     if reader is None:
@@ -398,14 +440,17 @@ def pos_envios_detalle(
     started = time.perf_counter()
     try:
         version = _version(reader, cache)
+        cache_params = {**ventana, "sucursal": sucursal_norm, "limit": limite}
         key = (
             f"obs:pos.envios_detalle:{version}:"
-            f"{json.dumps({**ventana, 'sucursal': sucursal_norm}, sort_keys=True, default=str)}"
+            f"{json.dumps(cache_params, sort_keys=True, default=str)}"
         )
         cache_hit = cache.get(key) is not None
-        datos = cache.get_or_load(
+        resultado = cache.get_or_load(
             key,
-            lambda: casos.envios_pos_detalle(reader, inicio, fin, sucursal_norm),
+            lambda: casos.envios_pos_detalle(
+                reader, inicio, fin, sucursal_norm, limit=limite
+            ),
             _ttl(),
         )
     except InvalidRangeError as exc:
@@ -421,14 +466,25 @@ def pos_envios_detalle(
             503, exc.public_message or "Mart no disponible."
         ) from exc
 
+    items = (resultado or {}).get("items") or []
+    truncado = bool((resultado or {}).get("truncado"))
+    avisos: list[str] = []
+    try:
+        avisos = _avisos(reader, cache, version)
+    except Exception:  # noqa: BLE001 - la frescura no tumba el endpoint
+        logger.debug(
+            "obs.avisos_unavailable endpoint=pos.envios_detalle", exc_info=True
+        )
+
     mart_ms = round((time.perf_counter() - started) * 1000)
     logger.info(
-        "obs.query endpoint=pos.envios_detalle cache_hit=%s mart_ms=%d etl_version=%d sucursal=%s docs=%d",
+        "obs.query endpoint=pos.envios_detalle cache_hit=%s mart_ms=%d "
+        "etl_version=%d sucursal=%s docs=%d",
         cache_hit,
         mart_ms,
         version,
         sucursal_norm,
-        len(datos),
+        len(items),
     )
     return {
         "request_id": request_id_var.get(),
@@ -436,8 +492,9 @@ def pos_envios_detalle(
         "generado_en": _ahora().isoformat(timespec="seconds"),
         "ventana": ventana,
         "sucursal": sucursal_norm,
-        "datos": datos,
-        "avisos": [],
+        "datos": items,
+        "truncado": truncado,
+        "avisos": avisos,
     }
 
 
@@ -451,6 +508,21 @@ def pos_firmas(
         ventana,
         lambda reader: casos.firmas_pos(reader, inicio, fin, limit=limite),
         cache_params={**ventana, "limit": limite},
+    )
+
+
+def pos_firma_detalle(
+    desde: str | None, hasta: str | None, firma_hash: str
+) -> dict[str, Any]:
+    inicio, fin, ventana = _rango(desde, hasta)
+    hash_v = validar_firma_hash(firma_hash)
+    return _envolver(
+        "pos.firma_detalle",
+        ventana,
+        lambda reader: casos.detalle_firma_pos(
+            reader, inicio, fin, firma_hash=hash_v
+        ),
+        cache_params={**ventana, "firma_hash": hash_v},
     )
 
 

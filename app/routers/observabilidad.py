@@ -85,6 +85,24 @@ async def fe_incidencias(
     )
 
 
+@router.get("/fe/incidencias/documentos")
+async def fe_incidencia_documentos(
+    request: Request,
+    firma_hash: str = Query(..., min_length=64, max_length=64),
+    desde: str | None = Query(None, min_length=10, max_length=10),
+    hasta: str | None = Query(None, min_length=10, max_length=10),
+    limit: int = Query(100, ge=1, le=200),
+):
+    _protected(request)
+    return await _call(
+        wiring.fe_incidencia_documentos,
+        desde=desde,
+        hasta=hasta,
+        firma_hash=firma_hash,
+        limit=limit,
+    )
+
+
 @router.get("/fe/diagnostico")
 async def fe_diagnostico(
     request: Request,
@@ -131,6 +149,16 @@ async def pos_backlog(
     return await _call(wiring.pos_backlog, desde=desde, hasta=hasta)
 
 
+@router.get("/pos/backlog/detalle")
+async def pos_backlog_detalle(
+    request: Request,
+    tipo: str = Query(..., min_length=1, max_length=1),
+    limit: int = Query(100, ge=1, le=200),
+):
+    _protected(request)
+    return await _call(wiring.pos_backlog_detalle, tipo=tipo, limit=limit)
+
+
 @router.get("/pos/envios")
 async def pos_envios(
     request: Request,
@@ -147,10 +175,15 @@ async def pos_envios_detalle(
     sucursal: str,
     desde: str | None = Query(None, min_length=10, max_length=10),
     hasta: str | None = Query(None, min_length=10, max_length=10),
+    limit: int = Query(100, ge=1, le=200),
 ):
     _protected(request)
     return await _call(
-        wiring.pos_envios_detalle, desde=desde, hasta=hasta, sucursal=sucursal
+        wiring.pos_envios_detalle,
+        desde=desde,
+        hasta=hasta,
+        sucursal=sucursal,
+        limit=limit,
     )
 
 
@@ -167,6 +200,22 @@ async def pos_firmas(
         desde=desde,
         hasta=hasta,
         limit=limit,
+    )
+
+
+@router.get("/pos/firmas/{firma_hash}/detalle")
+async def pos_firma_detalle(
+    request: Request,
+    firma_hash: str,
+    desde: str | None = Query(None, min_length=10, max_length=10),
+    hasta: str | None = Query(None, min_length=10, max_length=10),
+):
+    _protected(request)
+    return await _call(
+        wiring.pos_firma_detalle,
+        desde=desde,
+        hasta=hasta,
+        firma_hash=firma_hash,
     )
 
 

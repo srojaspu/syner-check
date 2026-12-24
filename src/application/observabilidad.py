@@ -287,6 +287,7 @@ def incidencias_fe(
 
     items = [
         {
+            "firma_hash": fila.get("firma_hash"),
             "firma": fila.get("firma"),
             "estado": fila.get("estado"),
             "procesamiento": fila.get("procesamiento"),
@@ -302,6 +303,38 @@ def incidencias_fe(
         "orden": orden,
         "importe_total_riesgo": total_riesgo,
         "items": items,
+        "truncado": truncado,
+    }
+
+
+def documentos_incidencia_fe(
+    reader: MetricReader,
+    desde: date,
+    hasta: date,
+    *,
+    firma_hash: str,
+    limit: int,
+) -> dict[str, Any]:
+    """Comprobantes que explican una incidencia agrupada por firma."""
+    filas = list(
+        reader.incidencia_fe_documentos(
+            _iso_date(desde), _iso_date(hasta), firma_hash=firma_hash, limit=limit + 1
+        )
+    )
+    truncado = len(filas) > limit
+    filas = filas[:limit]
+    return {
+        "firma_hash": firma_hash,
+        "items": [
+            {
+                "comprobante": _text(fila.get("comprobante")),
+                "tipo": (_text(fila.get("tipo")).strip() or None),
+                "codigo": (_text(fila.get("codigo")).strip() or None),
+                "dia": fila.get("dia"),
+                "importe": _money(fila.get("importe")),
+            }
+            for fila in filas
+        ],
         "truncado": truncado,
     }
 
@@ -474,6 +507,41 @@ def backlog_pos(
     }
 
 
+def detalle_backlog_pos(
+    reader: MetricReader, *, tipo: str, limit: int
+) -> dict[str, Any]:
+    """Detalle del snapshot actual de eventos EventoD pendientes."""
+    data = reader.backlog_pos_detalle(tipo, limit=limit) or {}
+    total = _int(data.get("total"))
+    return {
+        "tipo": tipo,
+        "total": total,
+        "truncado": total > limit,
+        "por_parametro": [
+            {
+                "parametro": _text(fila.get("parametro")) or "(sin parámetro)",
+                "eventos": _int(fila.get("eventos")),
+                "articulos": _int(fila.get("articulos")),
+                "primero": fila.get("primero"),
+                "ultimo": fila.get("ultimo"),
+            }
+            for fila in data.get("por_parametro") or []
+        ],
+        "items": [
+            {
+                "id": _int(fila.get("id")),
+                "sec": _int_or_none(fila.get("sec")),
+                "tipo": _text(fila.get("tipo")),
+                "fecha": fila.get("fecha"),
+                "llave": _text(fila.get("llave")),
+                "parametro": _text(fila.get("parametro")),
+                "valor": fila.get("valor"),
+            }
+            for fila in data.get("items") or []
+        ],
+    }
+
+
 def envios_pos(
     reader: MetricReader, desde: date, hasta: date
 ) -> dict[str, Any]:
@@ -512,21 +580,33 @@ def envios_pos(
 
 
 def envios_pos_detalle(
-    reader: MetricReader, desde: date, hasta: date, sucursal: str
-) -> list[dict[str, Any]]:
+    reader: MetricReader,
+    desde: date,
+    hasta: date,
+    sucursal: str,
+    *,
+    limit: int,
+) -> dict[str, Any]:
     """Detalle de comprobantes pendientes por sucursal y rango."""
-    raw = reader.envios_pos_detalle(
-        _iso_date(desde), _iso_date(hasta), sucursal
+    raw = list(
+        reader.envios_pos_detalle(
+            _iso_date(desde), _iso_date(hasta), sucursal, limit=limit + 1
+        )
     )
-    return [
-        {
-            "dia": fila.get("dia"),
-            "sucursal": _text(fila.get("sucursal"), "ND"),
-            "serie_numero": _text(fila.get("SerieNumero"), ""),
-            "importe": _money(fila.get("importe")),
-        }
-        for fila in raw
-    ]
+    truncado = len(raw) > limit
+    raw = raw[:limit]
+    return {
+        "items": [
+            {
+                "dia": fila.get("dia"),
+                "sucursal": _text(fila.get("sucursal"), "ND"),
+                "serie_numero": _text(fila.get("SerieNumero"), ""),
+                "importe": _money(fila.get("importe")),
+            }
+            for fila in raw
+        ],
+        "truncado": truncado,
+    }
 
 
 def firmas_pos(
@@ -543,6 +623,7 @@ def firmas_pos(
         "total_eventos": total,
         "items": [
             {
+                "firma_hash": fila.get("firma_hash"),
                 "firma": fila.get("firma"),
                 "tipo": fila.get("tipo"),
                 "eventos": _int(fila.get("eventos")),
@@ -554,6 +635,67 @@ def firmas_pos(
             for fila in filas
         ],
         "truncado": truncado,
+    }
+
+
+def detalle_firma_pos(
+    reader: MetricReader,
+    desde: date,
+    hasta: date,
+    *,
+    firma_hash: str,
+) -> dict[str, Any]:
+    """Serie diaria y artículos afectados para una firma POS concreta."""
+    data = (
+        reader.firma_pos_detalle(
+            _iso_date(desde), _iso_date(hasta), firma_hash
+        )
+        or {}
+    )
+    por_dia = [
+        {
+            "dia": fila.get("dia"),
+            "eventos": _int(fila.get("eventos")),
+            "primera": fila.get("primera"),
+            "ultima": fila.get("ultima"),
+        }
+        for fila in data.get("por_dia") or []
+    ]
+    total = sum(fila["eventos"] for fila in por_dia)
+    dias_activos = len(por_dia)
+    firma = next(
+        (fila.get("firma") for fila in data.get("por_dia") or [] if fila.get("firma")),
+        None,
+    )
+    tipo = next(
+        (fila.get("tipo") for fila in data.get("por_dia") or [] if fila.get("tipo")),
+        None,
+    )
+    primera = next((fila["primera"] for fila in por_dia if fila["primera"]), None)
+    ultima = next(
+        (fila["ultima"] for fila in reversed(por_dia) if fila["ultima"]), None
+    )
+    return {
+        "firma_hash": firma_hash,
+        "firma": firma,
+        "tipo": tipo,
+        "eventos": total,
+        "dias_activos": dias_activos,
+        "promedio_diario": (
+            round(total / dias_activos, 1) if dias_activos > 0 else None
+        ),
+        "primera": primera,
+        "ultima": ultima,
+        "por_dia": por_dia,
+        "articulos": [
+            {
+                "pu_articulo": _text(fila.get("pu_articulo")),
+                "eventos": _int(fila.get("eventos")),
+                "primera": fila.get("primera"),
+                "ultima": fila.get("ultima"),
+            }
+            for fila in data.get("articulos") or []
+        ],
     }
 
 

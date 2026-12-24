@@ -24,9 +24,11 @@ from src.domain.observabilidad import (
     rango_anterior,
     recomendacion_sunat,
     validar_estado_alerta,
+    validar_firma_hash,
     validar_limit,
     validar_orden_incidencia,
     validar_rango,
+    validar_tipo_evento_pos,
 )
 from src.domain.pos_logs import LIMA_TZ
 
@@ -174,6 +176,20 @@ def test_whitelists_de_parametros():
     assert validar_estado_alerta("todas") == "todas"
     with pytest.raises(InvalidObservabilityFilterError):
         validar_estado_alerta("silenciada")
+    assert validar_tipo_evento_pos("u") == "U"
+    assert validar_tipo_evento_pos(" I ") == "I"
+    with pytest.raises(InvalidObservabilityFilterError):
+        validar_tipo_evento_pos("X")
+    with pytest.raises(InvalidObservabilityFilterError):
+        validar_tipo_evento_pos(None)
+    assert validar_firma_hash("a" * 64) == "A" * 64
+    assert validar_firma_hash(" 906BD4D14FCD6619A7DE2C4D8AA2999409A970CF15E4A3030587BC89014C326C ")
+    with pytest.raises(InvalidObservabilityFilterError):
+        validar_firma_hash("Z" * 64)
+    with pytest.raises(InvalidObservabilityFilterError):
+        validar_firma_hash("a" * 63)
+    with pytest.raises(InvalidObservabilityFilterError):
+        validar_firma_hash(None)
 
 
 def test_es_incidencia_cubre_estado_y_procesamiento():

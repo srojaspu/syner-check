@@ -93,6 +93,7 @@ Torre de control. Una sola llamada para el semáforo global, las 4 tarjetas KPI 
 
 - `estado_global ∈ {"normal", "atencion", "critico"}` resuelto en dominio (`critico` si `alertas.critica > 0` o `worker.min_sin_latido > 15`; `atencion` si `alertas.alta > 0` o `fuentes_degradadas > 0`).
 - **Fuente:** `obs.vw_resumen` + comparativa de período anterior en el caso de uso.
+- **Ventanas:** FE (ejecuciones, errores, incidencias y riesgo) y SUNAT/POS usan los últimos 7 días calendario inclusive; `libros.ple_error` usa los últimos 30 días (mismo rango por defecto de la vista Libros); `libros.sire_estancadas` es el estado actual del histórico de cargas SIRE no exitosas.
 
 ---
 
@@ -219,6 +220,7 @@ Top incidencias activas agrupadas por firma normalizada, ordenables por impacto 
   "importe_total_riesgo": 354861.72,
   "items": [
     {
+      "firma_hash": "906BD4D14FCD6619A7DE2C4D8AA2999409A970CF15E4A3030587BC89014C326C",
       "firma": "El valor de venta por ítem difiere de los importes consignados.",
       "estado": "Incidencia",
       "procesamiento": "Incidencia",
@@ -233,11 +235,38 @@ Top incidencias activas agrupadas por firma normalizada, ordenables por impacto 
 }
 ```
 
-**Nunca** devuelve `Respuesta` cruda (PII).
+**Nunca** devuelve `Respuesta` cruda (PII). `firma_hash` es el SHA-256 de la firma normalizada y alimenta el drill-down documental del endpoint siguiente.
 
 ---
 
-### 6. `GET /api/observabilidad/fe/diagnostico`
+### 6. `GET /api/observabilidad/fe/incidencias/documentos?firma_hash=<64hex>&desde=&hasta=&limit=100`
+
+Comprobantes individuales que componen una fila de `/fe/incidencias` (mismo `firma_hash` en la ventana). Permite abrir el motivo agregado y ver qué comprobantes corregir.
+
+```json
+{
+  "firma_hash": "906BD4D14FCD6619A7DE2C4D8AA2999409A970CF15E4A3030587BC89014C326C",
+  "items": [
+    {
+      "comprobante": "B970-00026239",
+      "tipo": "03",
+      "codigo": "2017",
+      "dia": "2026-12-14",
+      "importe": 153.50
+    }
+  ],
+  "truncado": false
+}
+```
+
+- `firma_hash` obligatorio: 64 caracteres hexadecimales (se valida con whitelist; hash mal formado → 400, ausente → 422).
+- `limit`: 1–200 (default 100); `truncado` avisa si hay más comprobantes que el límite.
+- Solo devuelve `comprobante`, `tipo`, `codigo`, `dia` e `importe`: cero PII y nunca `Respuesta` cruda.
+- Origen: `obs.fe_incidencia_doc` (mismo predicado de incidencia y `FE_Carga.Activa = 1`).
+
+---
+
+### 7. `GET /api/observabilidad/fe/diagnostico`
 
 Diagnóstico operativo del generador (causa raíz de errores + bloqueos activos/zombis + salud de reenvíos K05).
 
@@ -282,7 +311,7 @@ Diagnóstico operativo del generador (causa raíz de errores + bloqueos activos/
 
 ---
 
-### 7. `GET /api/observabilidad/sunat/uso`
+### 8. `GET /api/observabilidad/sunat/uso`
 
 Uso HTTP del validador SUNAT agrupado por ruta/método/código (en hora `America/Lima`) + señal de decisión de backoff.
 
@@ -308,7 +337,7 @@ Uso HTTP del validador SUNAT agrupado por ruta/método/código (en hora `America
 
 ---
 
-### 8. `GET /api/observabilidad/sunat/trabajos?limit=20`
+### 9. `GET /api/observabilidad/sunat/trabajos?limit=20`
 
 Trabajos SUNAT por estado + **causa raíz por `ErrorTipo`** (`obs.sunat_error_dia`) + **últimos trabajos con error** para trazabilidad inmediata.
 
@@ -340,7 +369,7 @@ Trabajos SUNAT por estado + **causa raíz por `ErrorTipo`** (`obs.sunat_error_di
 
 ---
 
-### 9. `GET /api/observabilidad/pos/backlog`
+### 10. `GET /api/observabilidad/pos/backlog`
 
 Snapshot vigente ordenado por antigüedad + **serie diaria de tendencia** (responde si la deuda está bajando o creciendo).
 
@@ -360,9 +389,30 @@ Snapshot vigente ordenado por antigüedad + **serie diaria de tendencia** (respo
 }
 ```
 
+#### 10.1 `GET /api/observabilidad/pos/backlog/detalle?tipo=U&limit=100`
+
+Detalle del snapshot actual de la cola `EventoD` pendiente (`Estatus='P'`) para un tipo (`U` = actualización, `I` = inserción). Lee `obs.pos_evento_pendiente` (mart, sin linked server en el request). `tipo` inválido → 400; `limit` 1–200 (default 100).
+
+```json
+{
+  "tipo": "U",
+  "total": 4347,
+  "truncado": true,
+  "por_parametro": [
+    { "parametro": "Categoria", "eventos": 434, "articulos": 420, "primero": "2026-06-11T12:47:46-05:00", "ultimo": "2026-12-14T09:47:27-05:00" }
+  ],
+  "items": [
+    { "id": 557403, "sec": 557403, "tipo": "U", "fecha": "2026-06-11T12:47:46-05:00", "llave": "LG083001", "parametro": "Codigo_SKU", "valor": "LG083001" }
+  ]
+}
+```
+
+- `por_parametro`: explica qué campos/atributos están pendientes y cuántos artículos distintos afectan.
+- `items`: primeros eventos (más antiguos primero) con artículo, campo y valor pendiente.
+
 ---
 
-### 10. `GET /api/observabilidad/pos/envios`
+### 11. `GET /api/observabilidad/pos/envios`
 
 No enviados a Intelisis (`EnviadoIntelisis = '0'`) desglosados por **sucursal** (resumen de concentración) y por **día** (serie operativa).
 
@@ -380,17 +430,35 @@ No enviados a Intelisis (`EnviadoIntelisis = '0'`) desglosados por **sucursal** 
 }
 ```
 
+#### 11.1 `GET /api/observabilidad/pos/envios/{sucursal}/detalle?desde=&hasta=&limit=100`
+
+Detalle de comprobantes pendientes de una sucursal. Se lee del mart `obs.pos_envio_doc` (el request web nunca consulta el linked server) y se agrupa por día/sucursal/`SerieNumero`.
+
+```json
+{
+  "sucursal": "104",
+  "datos": [
+    { "dia": "2026-12-15", "sucursal": "104", "serie_numero": "BS12-00000293", "importe": 1707.00 }
+  ],
+  "truncado": false,
+  "avisos": []
+}
+```
+
+- `limit`: 1–200 (default 100); `truncado` indica si existen más comprobantes que el límite.
+
 ---
 
-### 11. `GET /api/observabilidad/pos/firmas?limit=10`
+### 12. `GET /api/observabilidad/pos/firmas?limit=10`
 
-Top firmas normalizadas de `SynerLogPU` con tasa diaria y etiqueta explícita de ruido estructural conocido.
+Top firmas normalizadas de `SynerLogPU` con tasa diaria y etiqueta explícita de ruido estructural conocido. La UI excluye del listado las firmas con `ruido_conocido = true` y muestra solo un pie con el conteo excluido.
 
 ```json
 {
   "total_eventos": 547120,
   "items": [
     {
+      "firma_hash": "A...",
       "firma": "No valid instance could be evaluated",
       "tipo": "GraphQL",
       "eventos": 427423,
@@ -404,9 +472,32 @@ Top firmas normalizadas de `SynerLogPU` con tasa diaria y etiqueta explícita de
 }
 ```
 
+#### 12.1 `GET /api/observabilidad/pos/firmas/{firma_hash}/detalle?desde=&hasta=`
+
+Detalle accionable de una firma POS no ruidosa: serie diaria (`obs.pos_firma`) y artículos más afectados (`obs.pos_firma_articulo`, top 5 por firma/día y luego top 10 agregado en la ventana). `firma_hash` obligatorio: 64 caracteres hexadecimales (hash inválido → 400).
+
+```json
+{
+  "firma_hash": "B...",
+  "firma": "A product with '##' already exists",
+  "tipo": "QR",
+  "eventos": 106,
+  "dias_activos": 2,
+  "promedio_diario": 53.0,
+  "primera": "2026-12-13T10:00:00-05:00",
+  "ultima": "2026-12-14T18:00:00-05:00",
+  "por_dia": [
+    { "dia": "2026-12-13", "eventos": 53, "primera": "2026-12-13T10:00:00-05:00", "ultima": "2026-12-13T18:00:00-05:00" }
+  ],
+  "articulos": [
+    { "pu_articulo": "ART-001", "eventos": 60, "primera": "2026-12-13T10:00:00-05:00", "ultima": "2026-12-14T11:00:00-05:00" }
+  ]
+}
+```
+
 ---
 
-### 12. `GET /api/observabilidad/alertas?estado=abierta&limit=50`
+### 13. `GET /api/observabilidad/alertas?estado=abierta&limit=50`
 
 Bandeja activa e **historial de episodios** con runbook embebido y MTTR.
 
@@ -441,7 +532,7 @@ Bandeja activa e **historial de episodios** con runbook embebido y MTTR.
 
 ## P1 · Fase 1.1
 
-### 13. `GET /api/observabilidad/libros?desde=&hasta=`
+### 14. `GET /api/observabilidad/libros?desde=&hasta=`
 
 PLE por tipo/estado en la ventana + cargas SIRE no exitosas ordenadas por antigüedad.
 
@@ -460,7 +551,7 @@ PLE por tipo/estado en la ventana + cargas SIRE no exitosas ordenadas por antig�
 }
 ```
 
-### 14. `GET /api/observabilidad/almacen?desde=&hasta=`
+### 15. `GET /api/observabilidad/almacen?desde=&hasta=`
 
 Lotes del último snapshot por estado y calidad de fechas + intentos de login por día (`pico` lo decide el servidor con el umbral de 15 fallos/día).
 
@@ -523,12 +614,16 @@ Lotes del último snapshot por estado y calidad de fechas + intentos de login po
 | `/fe/serie` | `serie_fe` | `obs.fe_ejecucion_dia` + `obs.fe_latencia_dia` |
 | `/fe/embudo` | `embudo_fe` | `obs.fe_portal_dia` |
 | `/fe/incidencias` | `incidencias_fe` | `obs.fe_incidencia` |
+| `/fe/incidencias/documentos` | `documentos_incidencia_fe` | `obs.fe_incidencia_doc` |
 | `/fe/diagnostico` | `diagnostico_fe` | `obs.fe_error_dia` + `obs.fe_bloqueo_activo` + `obs.fe_reenvio_dia` |
 | `/sunat/uso` | `uso_sunat` | `obs.sunat_uso_dia` |
 | `/sunat/trabajos` | `trabajos_sunat` | `obs.sunat_trabajo` + `obs.sunat_error_dia` |
 | `/pos/backlog` | `backlog_pos` | `obs.pos_evento_backlog` + `obs.pos_envio_dia` |
+| `/pos/backlog/detalle` | `detalle_backlog_pos` | `obs.pos_evento_pendiente` |
 | `/pos/envios` | `envios_pos` | `obs.pos_envio_dia` |
+| `/pos/envios/{sucursal}/detalle` | `envios_pos_detalle` | `obs.pos_envio_doc` |
 | `/pos/firmas` | `firmas_pos` | `obs.pos_firma` |
+| `/pos/firmas/{firma_hash}/detalle` | `detalle_firma_pos` | `obs.pos_firma` + `obs.pos_firma_articulo` |
 | `/alertas` | `listar_alertas` | `obs.vw_alertas_abiertas` / `obs.vw_alertas_historial` |
 
 Un solo puerto (`MetricReader`) expone estos métodos; un solo adaptador (`ObservabilidadSqlAdapter`) implementa el SQL parametrizado.

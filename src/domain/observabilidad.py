@@ -8,6 +8,7 @@ listas blancas). El frontend solo pinta lo que estas funciones resuelven.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from datetime import date, datetime, timedelta
 from typing import Any, Iterable
@@ -113,11 +114,36 @@ def validar_orden_incidencia(raw: Any) -> str:
     return texto
 
 
+_FIRMA_HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def validar_firma_hash(raw: Any) -> str:
+    """Valida el hash SHA-256 (hex de 64) de una firma de incidencia."""
+    texto = str(raw or "").strip()
+    if not _FIRMA_HASH_RE.match(texto):
+        raise InvalidObservabilityFilterError(
+            "El parámetro firma_hash debe ser un hash SHA-256 de 64 caracteres hexadecimales."
+        )
+    return texto.upper()
+
+
 def validar_estado_alerta(raw: Any) -> str:
     texto = str(raw or "abierta").strip().lower()
     if texto not in ESTADOS_ALERTA_VALIDOS:
         raise InvalidObservabilityFilterError(
             "El estado debe ser 'abierta', 'resuelta' o 'todas'."
+        )
+    return texto
+
+
+TIPOS_EVENTO_POS_VALIDOS = frozenset({"U", "I"})
+
+
+def validar_tipo_evento_pos(raw: Any) -> str:
+    texto = str(raw or "").strip().upper()
+    if texto not in TIPOS_EVENTO_POS_VALIDOS:
+        raise InvalidObservabilityFilterError(
+            "El tipo de evento POS debe ser 'U' o 'I'."
         )
     return texto
 

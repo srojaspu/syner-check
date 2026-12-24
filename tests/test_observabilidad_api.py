@@ -32,23 +32,34 @@ def sesion():
 
 def test_endpoints_exigen_sesion() -> None:
     anonimo = TestClient(app)
-    for path in (
-        "/api/observabilidad/resumen",
-        "/api/observabilidad/frescura",
-        "/api/observabilidad/fe/serie",
-        "/api/observabilidad/fe/embudo",
-        "/api/observabilidad/fe/incidencias",
-        "/api/observabilidad/fe/diagnostico",
-        "/api/observabilidad/sunat/uso",
-        "/api/observabilidad/sunat/trabajos",
-        "/api/observabilidad/pos/backlog",
-        "/api/observabilidad/pos/envios",
-        "/api/observabilidad/pos/firmas",
-        "/api/observabilidad/alertas",
-        "/api/observabilidad/libros",
-        "/api/observabilidad/almacen",
-    ):
-        response = anonimo.get(path)
+    endpoints = [
+        ("/api/observabilidad/resumen", None),
+        ("/api/observabilidad/frescura", None),
+        ("/api/observabilidad/fe/serie", None),
+        ("/api/observabilidad/fe/embudo", None),
+        ("/api/observabilidad/fe/incidencias", None),
+        (
+            "/api/observabilidad/fe/incidencias/documentos",
+            {"firma_hash": "A" * 64},
+        ),
+        ("/api/observabilidad/fe/diagnostico", None),
+        ("/api/observabilidad/sunat/uso", None),
+        ("/api/observabilidad/sunat/trabajos", None),
+        ("/api/observabilidad/pos/backlog", None),
+        ("/api/observabilidad/pos/backlog/detalle", {"tipo": "U"}),
+        ("/api/observabilidad/pos/envios", None),
+        ("/api/observabilidad/pos/envios/104/detalle", None),
+        ("/api/observabilidad/pos/firmas", None),
+        (
+            "/api/observabilidad/pos/firmas/" + "A" * 64 + "/detalle",
+            None,
+        ),
+        ("/api/observabilidad/alertas", None),
+        ("/api/observabilidad/libros", None),
+        ("/api/observabilidad/almacen", None),
+    ]
+    for path, params in endpoints:
+        response = anonimo.get(path, params=params)
         assert response.status_code == 401, path
 
 
@@ -140,6 +151,7 @@ def test_fe_incidencias_valida_orden_y_limit(sesion, monkeypatch) -> None:
     assert ok.status_code == 200
     datos = ok.json()["datos"]
     assert datos["orden"] == "importe"
+    assert datos["items"][0]["firma_hash"] == "A" * 64
     assert datos["items"][0]["pct_importe"] == 97.64
 
     bad_orden = sesion.get(
@@ -153,6 +165,127 @@ def test_fe_incidencias_valida_orden_y_limit(sesion, monkeypatch) -> None:
         params={"limit": 500},
     )
     assert bad_limit.status_code == 422
+
+
+def test_fe_incidencia_documentos_valida_hash_y_devuelve_comprobantes(
+    sesion, monkeypatch
+) -> None:
+    reader = FakeReader()
+    _patch(monkeypatch, reader)
+    ok = sesion.get(
+        "/api/observabilidad/fe/incidencias/documentos",
+        params={
+            "firma_hash": "a" * 64,
+            "desde": "2026-12-08",
+            "hasta": "2026-12-14",
+        },
+    )
+    assert ok.status_code == 200
+    datos = ok.json()["datos"]
+    assert datos["firma_hash"] == "A" * 64
+    assert datos["items"][0]["comprobante"] == "B970-00026239"
+    assert datos["items"][0]["tipo"] == "03"
+    assert datos["truncado"] is False
+    assert (
+        "incidencia_fe_documentos",
+        "2026-12-08",
+        "2026-12-14",
+        "A" * 64,
+        101,
+    ) in reader.calls
+
+    bad_hash = sesion.get(
+        "/api/observabilidad/fe/incidencias/documentos",
+        params={"firma_hash": "Z" * 64},
+    )
+    assert bad_hash.status_code == 400
+
+    missing_hash = sesion.get("/api/observabilidad/fe/incidencias/documentos")
+    assert missing_hash.status_code == 422
+
+
+def test_pos_backlog_detalle_valida_tipo_y_devuelve_eventos(
+    sesion, monkeypatch
+) -> None:
+    reader = FakeReader()
+    _patch(monkeypatch, reader)
+    ok = sesion.get(
+        "/api/observabilidad/pos/backlog/detalle",
+        params={"tipo": "u", "limit": 1},
+    )
+    assert ok.status_code == 200
+    datos = ok.json()["datos"]
+    assert datos["tipo"] == "U"
+    assert datos["total"] == 4347
+    assert datos["truncado"] is True
+    assert datos["por_parametro"][0]["parametro"] == "Categoria"
+    assert datos["items"][0]["llave"] == "LG083001"
+    assert ("backlog_pos_detalle", "U", 1) in reader.calls
+
+    bad_tipo = sesion.get(
+        "/api/observabilidad/pos/backlog/detalle",
+        params={"tipo": "X"},
+    )
+    assert bad_tipo.status_code == 400
+
+    bad_limit = sesion.get(
+        "/api/observabilidad/pos/backlog/detalle",
+        params={"tipo": "U", "limit": 500},
+    )
+    assert bad_limit.status_code == 422
+
+
+def test_pos_envios_detalle_limita_y_marca_truncado(sesion, monkeypatch) -> None:
+    reader = FakeReader()
+    _patch(monkeypatch, reader)
+    ok = sesion.get(
+        "/api/observabilidad/pos/envios/104/detalle",
+        params={"desde": "2026-12-10", "hasta": "2026-12-16", "limit": 1},
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["sucursal"] == "104"
+    assert body["truncado"] is True
+    assert len(body["datos"]) == 1
+    assert body["datos"][0]["serie_numero"] == "BS12-00000293"
+    assert (
+        "envios_pos_detalle",
+        "2026-12-10",
+        "2026-12-16",
+        "104",
+        2,
+    ) in reader.calls
+
+    bad_limit = sesion.get(
+        "/api/observabilidad/pos/envios/104/detalle",
+        params={"limit": 500},
+    )
+    assert bad_limit.status_code == 422
+
+
+def test_pos_firma_detalle_valida_hash_y_devuelve_series(sesion, monkeypatch) -> None:
+    reader = FakeReader()
+    _patch(monkeypatch, reader)
+    ok = sesion.get(
+        f"/api/observabilidad/pos/firmas/{'B' * 64}/detalle",
+        params={"desde": "2026-12-08", "hasta": "2026-12-14"},
+    )
+    assert ok.status_code == 200
+    datos = ok.json()["datos"]
+    assert datos["firma_hash"] == "B" * 64
+    assert datos["eventos"] == 80
+    assert datos["articulos"][0]["pu_articulo"] == "ART-001"
+    assert (
+        "firma_pos_detalle",
+        "2026-12-08",
+        "2026-12-14",
+        "B" * 64,
+    ) in reader.calls
+
+    bad_hash = sesion.get(
+        f"/api/observabilidad/pos/firmas/{'Z' * 64}/detalle"
+    )
+    assert bad_hash.status_code == 400
 
 
 def test_rango_invalido_400(sesion, monkeypatch) -> None:

@@ -111,6 +111,7 @@ class FakeReader:
         self.incidencias_data = {
             "items": [
                 {
+                    "firma_hash": "A" * 64,
                     "firma": "El valor de venta por ítem difiere de los importes consignados.",
                     "estado": "Incidencia",
                     "procesamiento": "Incidencia",
@@ -120,6 +121,7 @@ class FakeReader:
                     "ultima": "2026-12-12",
                 },
                 {
+                    "firma_hash": "B" * 64,
                     "firma": "Otra firma",
                     "estado": "Incidencia",
                     "procesamiento": "Incidencia",
@@ -132,6 +134,22 @@ class FakeReader:
             "total_casos": 21,
             "total_importe": 354861.72,
         }
+        self.incidencia_documentos_data = [
+            {
+                "comprobante": "B970-00026239",
+                "tipo": "03",
+                "codigo": "2017",
+                "dia": "2026-12-14",
+                "importe": 153.50,
+            },
+            {
+                "comprobante": "B970-00025965",
+                "tipo": "03",
+                "codigo": "2017",
+                "dia": "2026-12-10",
+                "importe": 732.65,
+            },
+        ]
         self.diagnostico_data = {
             "errores_generador": [
                 {
@@ -252,6 +270,7 @@ class FakeReader:
             "total_eventos": 547120,
             "items": [
                 {
+                    "firma_hash": "A" * 64,
                     "firma": "No valid instance could be evaluated",
                     "tipo": "GraphQL",
                     "eventos": 427423,
@@ -259,12 +278,78 @@ class FakeReader:
                     "ultima": "2026-12-14T04:10:00-05:00",
                 },
                 {
+                    "firma_hash": "B" * 64,
                     "firma": "Timeout",
                     "tipo": "HTTP",
                     "eventos": 10,
                     "primera": "2026-12-07T00:01:12-05:00",
                     "ultima": "2026-12-14T04:10:00-05:00",
                 },
+            ],
+        }
+        self.envios_detalle_data = [
+            {
+                "dia": "2026-12-15",
+                "sucursal": "104",
+                "SerieNumero": "BS12-00000293",
+                "importe": 1707.0,
+            },
+            {
+                "dia": "2026-12-11",
+                "sucursal": "104",
+                "SerieNumero": "BS27-00000054",
+                "importe": 99.0,
+            },
+        ]
+        self.firma_detalle_data = {
+            "por_dia": [
+                {
+                    "dia": "2026-12-13",
+                    "firma": "A product with '##' already exists",
+                    "tipo": "QR",
+                    "eventos": 50,
+                    "primera": "2026-12-13T10:00:00-05:00",
+                    "ultima": "2026-12-13T18:00:00-05:00",
+                },
+                {
+                    "dia": "2026-12-14",
+                    "firma": "A product with '##' already exists",
+                    "tipo": "QR",
+                    "eventos": 30,
+                    "primera": "2026-12-14T09:00:00-05:00",
+                    "ultima": "2026-12-14T12:00:00-05:00",
+                },
+            ],
+            "articulos": [
+                {
+                    "pu_articulo": "ART-001",
+                    "eventos": 60,
+                    "primera": "2026-12-13T10:00:00-05:00",
+                    "ultima": "2026-12-14T11:00:00-05:00",
+                }
+            ],
+        }
+        self.backlog_detalle_data = {
+            "total": 4347,
+            "por_parametro": [
+                {
+                    "parametro": "Categoria",
+                    "eventos": 434,
+                    "articulos": 420,
+                    "primero": "2026-06-11T12:47:46-05:00",
+                    "ultimo": "2026-12-14T09:47:27-05:00",
+                }
+            ],
+            "items": [
+                {
+                    "id": 557403,
+                    "sec": 557403,
+                    "tipo": "U",
+                    "fecha": "2026-06-11T12:47:46-05:00",
+                    "llave": "LG083001",
+                    "parametro": "Codigo_SKU",
+                    "valor": "LG083001",
+                }
             ],
         }
         self.alertas_data = {
@@ -360,6 +445,12 @@ class FakeReader:
         self.calls.append(("incidencias_fe", limit, orden))
         return self.incidencias_data
 
+    def incidencia_fe_documentos(self, desde, hasta, *, firma_hash, limit):
+        self.calls.append(
+            ("incidencia_fe_documentos", desde, hasta, firma_hash, limit)
+        )
+        return self.incidencia_documentos_data
+
     def diagnostico_fe(self, desde, hasta):
         return self.diagnostico_data
 
@@ -372,11 +463,27 @@ class FakeReader:
     def backlog_pos(self, desde, hasta):
         return self.backlog_data
 
+    def backlog_pos_detalle(self, tipo, *, limit):
+        self.calls.append(("backlog_pos_detalle", tipo, limit))
+        return self.backlog_detalle_data
+
     def envios_pos(self, desde, hasta):
         return self.envios_data
 
+    def envios_pos_detalle(self, desde, hasta, sucursal, *, limit):
+        self.calls.append(
+            ("envios_pos_detalle", desde, hasta, sucursal, limit)
+        )
+        return self.envios_detalle_data[:limit]
+
     def firmas_pos(self, desde, hasta, *, limit):
         return self.firmas_data
+
+    def firma_pos_detalle(self, desde, hasta, firma_hash):
+        self.calls.append(
+            ("firma_pos_detalle", desde, hasta, firma_hash)
+        )
+        return self.firma_detalle_data
 
     def alertas(self, estado, *, limit):
         self.calls.append(("alertas", estado, limit))
@@ -466,8 +573,47 @@ def test_incidencias_fe_ordena_por_importe_y_calcula_pct_sobre_total():
     assert len(datos["items"]) == 1
     assert datos["orden"] == "importe"
     assert datos["importe_total_riesgo"] == 354861.72
+    assert datos["items"][0]["firma_hash"] == "A" * 64
     assert datos["items"][0]["pct_importe"] == 97.64
     assert ("incidencias_fe", 2, "importe") in reader.calls
+
+
+def test_documentos_incidencia_fe_expone_comprobantes_y_trunca():
+    reader = FakeReader()
+    datos = casos.documentos_incidencia_fe(
+        reader,
+        date(2026, 12, 8),
+        date(2026, 12, 14),
+        firma_hash="A" * 64,
+        limit=1,
+    )
+    assert datos["firma_hash"] == "A" * 64
+    assert datos["truncado"] is True
+    assert len(datos["items"]) == 1
+    assert datos["items"][0] == {
+        "comprobante": "B970-00026239",
+        "tipo": "03",
+        "codigo": "2017",
+        "dia": "2026-12-14",
+        "importe": 153.5,
+    }
+    assert (
+        "incidencia_fe_documentos",
+        "2026-12-08",
+        "2026-12-14",
+        "A" * 64,
+        2,
+    ) in reader.calls
+
+    completos = casos.documentos_incidencia_fe(
+        reader,
+        date(2026, 12, 8),
+        date(2026, 12, 14),
+        firma_hash="A" * 64,
+        limit=2,
+    )
+    assert completos["truncado"] is False
+    assert len(completos["items"]) == 2
 
 
 def test_diagnostico_fe_expone_errrores_bloqueos_y_reenvios():
@@ -505,6 +651,23 @@ def test_backlog_pos_calcula_delta_y_tendencia():
     assert datos["no_enviados_importe"] == 1072457.85
 
 
+def test_detalle_backlog_pos_expone_campos_y_eventos():
+    reader = FakeReader()
+    datos = casos.detalle_backlog_pos(reader, tipo="U", limit=1)
+    assert datos["tipo"] == "U"
+    assert datos["total"] == 4347
+    assert datos["truncado"] is True
+    assert datos["por_parametro"][0]["parametro"] == "Categoria"
+    assert datos["por_parametro"][0]["articulos"] == 420
+    assert datos["items"][0]["llave"] == "LG083001"
+    assert datos["items"][0]["parametro"] == "Codigo_SKU"
+    assert ("backlog_pos_detalle", "U", 1) in reader.calls
+
+    reader.backlog_detalle_data = {**reader.backlog_detalle_data, "total": 1}
+    completo = casos.detalle_backlog_pos(reader, tipo="U", limit=1)
+    assert completo["truncado"] is False
+
+
 def test_envios_pos_agrega_por_sucursal():
     datos = casos.envios_pos(
         FakeReader(), date(2026, 12, 8), date(2026, 12, 14)
@@ -514,6 +677,34 @@ def test_envios_pos_agrega_por_sucursal():
     assert datos["por_sucursal"][0]["pct_docs"] == 100.0
 
 
+def test_envios_pos_detalle_expone_items_y_truncado():
+    reader = FakeReader()
+    datos = casos.envios_pos_detalle(
+        reader, date(2026, 12, 10), date(2026, 12, 16), "104", limit=1
+    )
+    assert datos["truncado"] is True
+    assert len(datos["items"]) == 1
+    assert datos["items"][0] == {
+        "dia": "2026-12-15",
+        "sucursal": "104",
+        "serie_numero": "BS12-00000293",
+        "importe": 1707.0,
+    }
+    assert (
+        "envios_pos_detalle",
+        "2026-12-10",
+        "2026-12-16",
+        "104",
+        2,
+    ) in reader.calls
+
+    completos = casos.envios_pos_detalle(
+        reader, date(2026, 12, 10), date(2026, 12, 16), "104", limit=2
+    )
+    assert completos["truncado"] is False
+    assert len(completos["items"]) == 2
+
+
 def test_firmas_pos_marca_ruido_conocido_y_truncamiento():
     datos = casos.firmas_pos(
         FakeReader(), date(2026, 12, 8), date(2026, 12, 14), limit=1
@@ -521,7 +712,28 @@ def test_firmas_pos_marca_ruido_conocido_y_truncamiento():
     assert datos["truncado"] is True
     assert len(datos["items"]) == 1
     assert datos["items"][0]["ruido_conocido"] is True
+    assert datos["items"][0]["firma_hash"] == "A" * 64
     assert datos["items"][0]["pct"] == 78.12
+
+
+def test_detalle_firma_pos_resume_dias_y_articulos():
+    reader = FakeReader()
+    datos = casos.detalle_firma_pos(
+        reader,
+        date(2026, 12, 8),
+        date(2026, 12, 14),
+        firma_hash="B" * 64,
+    )
+    assert datos["eventos"] == 80
+    assert datos["dias_activos"] == 2
+    assert datos["promedio_diario"] == 40.0
+    assert datos["firma"] == "A product with '##' already exists"
+    assert datos["tipo"] == "QR"
+    assert datos["primera"] == "2026-12-13T10:00:00-05:00"
+    assert datos["ultima"] == "2026-12-14T12:00:00-05:00"
+    assert datos["por_dia"][0]["eventos"] == 50
+    assert datos["articulos"][0]["pu_articulo"] == "ART-001"
+    assert ("firma_pos_detalle", "2026-12-08", "2026-12-14", "B" * 64) in reader.calls
 
 
 def test_alertas_mapea_runbook_y_mttr():
