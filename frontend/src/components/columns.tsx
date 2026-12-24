@@ -1,4 +1,4 @@
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef, Row } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TooltipHint } from "./TooltipHint";
@@ -59,18 +59,24 @@ export interface VoucherSelection {
   onTogglePagina: (filas: Voucher[], seleccionado: boolean) => void;
 }
 
-const FLUJO_FILTER_PREFIX = "flow";
+const FLOW_FILTER_PREFIX = "flow";
 
-/** Valor de filtro de la columna Flujo para un estado de una etapa del flujo. */
-export function flujoFiltroValue(stage: FlowStageKey, state: string): string {
-  return `${FLUJO_FILTER_PREFIX}:${stage}:${state}`;
+/**
+ * Valor de filtro por etapa del flujo (MovSynerPos, Intelisis o SUNAT) para
+ * la columna que corresponde a la etapa (Flujo o SUNAT).
+ */
+export function flowFiltroValue(stage: FlowStageKey, state: string): string {
+  return `${FLOW_FILTER_PREFIX}:${stage}:${state}`;
 }
 
 /** Parsea un valor de filtro de flujo por etapa; null si es un valor combinado. */
-export function parseFlujoFiltroValue(
+export function parseFlowFiltroValue(
   value: unknown,
 ): { stage: FlowStageKey; state: string } | null {
-  if (typeof value !== "string" || !value.startsWith(`${FLUJO_FILTER_PREFIX}:`)) {
+  if (
+    typeof value !== "string" ||
+    !value.startsWith(`${FLOW_FILTER_PREFIX}:`)
+  ) {
     return null;
   }
   const [, stage, ...rest] = value.split(":");
@@ -83,24 +89,45 @@ export function parseFlujoFiltroValue(
   return { stage, state: rest.join(":") };
 }
 
+function flowFiltroFn(
+  row: Row<Voucher>,
+  columnId: string,
+  filterValue: unknown,
+): boolean {
+  const porEtapa = parseFlowFiltroValue(filterValue);
+  if (porEtapa) {
+    return row.original.flow_states?.[porEtapa.stage] === porEtapa.state;
+  }
+  return (
+    String(row.getValue(columnId) ?? "").toLowerCase() ===
+    String(filterValue ?? "").toLowerCase()
+  );
+}
+
 export function voucherColumns(
   opts: {
     intelisisEnabled?: boolean;
     selection?: VoucherSelection;
-    /** Estado de flujo activo (popover de tarjetas) para reflejarlo en Flujo. */
+    /**
+     * Estado de flujo activo (popover de tarjetas): se refleja en la columna
+     * Flujo (mov/intelisis) o SUNAT según la etapa.
+     */
     flujoFiltro?: { stage: FlowStageKey; state: string; label: string } | null;
   } = {},
 ): ColumnDef<Voucher>[] {
   const intelisisEnabled = opts.intelisisEnabled ?? true;
   const selection = opts.selection;
   const flujoFiltro = opts.flujoFiltro ?? null;
-  const flujoFiltroToken = flujoFiltro
-    ? flujoFiltroValue(flujoFiltro.stage, flujoFiltro.state)
+  const flowFiltroToken = flujoFiltro
+    ? flowFiltroValue(flujoFiltro.stage, flujoFiltro.state)
     : null;
+  const tokenOption =
+    flowFiltroToken && flujoFiltro
+      ? [{ value: flowFiltroToken, label: flujoFiltro.label }]
+      : [];
+  const esFiltroSunat = flujoFiltro?.stage === "sunat";
   const flujoFiltroOptions = [
-    ...(flujoFiltroToken && flujoFiltro
-      ? [{ value: flujoFiltroToken, label: flujoFiltro.label }]
-      : []),
+    ...(esFiltroSunat ? [] : tokenOption),
     ...[
       { value: "COMPLETO", label: "Completo" },
       { value: "PENDIENTE", label: "Pendiente en Intelisis" },
@@ -111,6 +138,27 @@ export function voucherColumns(
       { value: "EN_MOV", label: "En Mov (sin Intelisis)" },
     ].filter(
       (option) =>
+        esFiltroSunat ||
+        !flujoFiltro ||
+        option.label.toLowerCase() !== flujoFiltro.label.toLowerCase(),
+    ),
+  ];
+  const sunatFiltroOptions = [
+    ...(esFiltroSunat ? tokenOption : []),
+    ...[
+      { value: "ACEPTADO", label: "Aceptado" },
+      { value: "PENDIENTE", label: "Pendiente" },
+      { value: "NO_EXISTE", label: "No existe" },
+      { value: "ANULADO", label: "Anulado" },
+      { value: "AUTORIZADO", label: "Autorizado" },
+      { value: "NO_AUTORIZADO", label: "No autorizado" },
+      { value: "DESCONOCIDO", label: "Desconocido" },
+      { value: "SIN_CONFIRMAR", label: "Sin confirmar" },
+      { value: "ERROR", label: "Error" },
+      { value: "—", label: "Sin consultar" },
+    ].filter(
+      (option) =>
+        !esFiltroSunat ||
         !flujoFiltro ||
         option.label.toLowerCase() !== flujoFiltro.label.toLowerCase(),
     ),
@@ -260,15 +308,7 @@ export function voucherColumns(
         if (doc.in_sql) return "FALTA_INTELISIS";
         return "FALTA_MOV";
       },
-      filterFn: (row, columnId, filterValue) => {
-        const porEtapa = parseFlujoFiltroValue(filterValue);
-        if (porEtapa) {
-          return row.original.flow_states?.[porEtapa.stage] === porEtapa.state;
-        }
-        return (
-          String(row.getValue(columnId) ?? "") === String(filterValue ?? "")
-        );
-      },
+      filterFn: flowFiltroFn,
       meta: {
         filter: {
           variant: "select",
@@ -348,20 +388,11 @@ export function voucherColumns(
       id: "sunat",
       header: "SUNAT",
       accessorFn: (doc) => doc.sunat?.estado?.trim().toUpperCase() || "—",
-      filterFn: "equalsString",
+      filterFn: flowFiltroFn,
       meta: {
         filter: {
           variant: "select",
-          options: [
-            { value: "ACEPTADO", label: "Aceptado" },
-            { value: "PENDIENTE", label: "Pendiente" },
-            { value: "NO_EXISTE", label: "No existe" },
-            { value: "ANULADO", label: "Anulado" },
-            { value: "DESCONOCIDO", label: "Desconocido" },
-            { value: "SIN_CONFIRMAR", label: "Sin confirmar" },
-            { value: "ERROR", label: "Error" },
-            { value: "—", label: "Sin consultar" },
-          ],
+          options: sunatFiltroOptions,
         },
         priority: "always",
       },

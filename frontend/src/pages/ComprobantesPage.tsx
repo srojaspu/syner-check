@@ -21,8 +21,8 @@ import { SunatConfirmDialog } from "@/components/SunatConfirmDialog";
 import { Tabs } from "@/components/Tabs";
 import { TooltipHint } from "@/components/TooltipHint";
 import {
-  flujoFiltroValue,
-  parseFlujoFiltroValue,
+  flowFiltroValue,
+  parseFlowFiltroValue,
   voucherColumns,
   voucherSelectionKey,
 } from "@/components/columns";
@@ -77,11 +77,16 @@ export default function ComprobantesPage({
   // de las tarjetas y el selector de la columna muestran el mismo estado.
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const flujoFiltroValor = useMemo(
-    () => columnFilters.find((filter) => filter.id === "flujo")?.value,
+    () =>
+      columnFilters.find(
+        (filter) =>
+          (filter.id === "flujo" || filter.id === "sunat") &&
+          parseFlowFiltroValue(filter.value),
+      )?.value,
     [columnFilters],
   );
   const flujoSeleccion = useMemo(
-    () => parseFlujoFiltroValue(flujoFiltroValor),
+    () => parseFlowFiltroValue(flujoFiltroValor),
     [flujoFiltroValor],
   );
   const flowSelection = useMemo<FlowSelection | null>(() => {
@@ -220,8 +225,9 @@ export default function ComprobantesPage({
   );
   const selectFlowState = useCallback(
     (stage: FlowStageKey, state: string) => {
+      const columnId = stage === "sunat" ? "sunat" : "flujo";
       setColumnFilters([
-        { id: "flujo", value: flujoFiltroValue(stage, state) },
+        { id: columnId, value: flowFiltroValue(stage, state) },
       ]);
       setFilteredRows(null);
     },

@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ColumnFiltersState } from "@tanstack/react-table";
 import type { Voucher } from "../api/types";
-import { flujoFiltroValue, voucherColumns } from "./columns";
+import { flowFiltroValue, voucherColumns } from "./columns";
 import { DataTable } from "./DataTable";
 
 afterEach(() => {
@@ -255,7 +255,7 @@ describe("DataTable interactions", () => {
     const onChange = vi.fn();
     function HarnessFlujo() {
       const [filters, setFilters] = useState<ColumnFiltersState>([
-        { id: "flujo", value: flujoFiltroValue("mov", "falta_mov") },
+        { id: "flujo", value: flowFiltroValue("mov", "falta_mov") },
       ]);
       return (
         <DataTable.Root
@@ -292,6 +292,67 @@ describe("DataTable interactions", () => {
     await user.click(await screen.findByRole("option", { name: "Todos" }));
     await waitFor(() => expect(onChange).toHaveBeenCalledWith([]));
     expect(screen.getByText("F001-00000")).toBeTruthy();
+  });
+
+  it("sincroniza el filtro de la columna SUNAT con un estado de SUNAT", async () => {
+    const user = userEvent.setup();
+    const rows: Voucher[] = makeRows(3).map((row, index) => ({
+      ...row,
+      sunat:
+        index === 0
+          ? { estado: "PENDIENTE" }
+          : index === 1
+            ? { estado: "ACEPTADO" }
+            : null,
+      flow_states: {
+        sunat:
+          index === 0
+            ? "en_proceso"
+            : index === 1
+              ? "aceptado"
+              : "sin_consultar",
+      },
+    }));
+    const onChange = vi.fn();
+    function HarnessSunat() {
+      const [filters, setFilters] = useState<ColumnFiltersState>([
+        { id: "sunat", value: flowFiltroValue("sunat", "en_proceso") },
+      ]);
+      return (
+        <DataTable.Root
+          data={rows}
+          columns={voucherColumns({
+            flujoFiltro: {
+              stage: "sunat",
+              state: "en_proceso",
+              label: "En proceso",
+            },
+          })}
+          columnFilters={filters}
+          onColumnFiltersChange={(updater) => {
+            const next =
+              typeof updater === "function" ? updater(filters) : updater;
+            setFilters(next);
+            onChange(next);
+          }}
+        >
+          <DataTable.View<Voucher> />
+        </DataTable.Root>
+      );
+    }
+    render(<HarnessSunat />);
+
+    const trigger = screen.getByRole("combobox", {
+      name: "Filtrar por sunat",
+    });
+    expect(trigger.textContent).toContain("En proceso");
+    expect(screen.getByText("F001-00000")).toBeTruthy();
+    expect(screen.queryByText("F001-00001")).toBeNull();
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: "Todos" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith([]));
+    expect(screen.getByText("F001-00001")).toBeTruthy();
   });
 
   it("clears filters for columns hidden by a smaller viewport", async () => {
