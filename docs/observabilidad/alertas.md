@@ -22,7 +22,7 @@ Una alerta existe para que **alguien haga algo concreto**. Si no tiene acción a
 | `sire_estancada` | Libros | alta | `SIRE_ControlCargas.EstadoCarga = 'Procesando'` con antigüedad > 24 h | 24 h | `#/observabilidad` |
 | `sunat_429` | SUNAT | media | Tasa `CodigoHTTP = 429` > 5% en los últimos 15 min (**evaluado en UTC con `SYSUTCDATETIME()`**) y mínimo 20 llamadas | 60 min | `#/observabilidad/sunat` |
 | `pos_backlog` | POS | media | `EventoD` pendientes (`Estatus='P'`) > 200 **o** más antiguo > 7 días | 24 h | `#/observabilidad/pos` |
-| `pos_no_enviados` | POS | media | > 10 líneas `MovSynerPos.EnviadoIntelisis = '0'` en últimas 24 h | 24 h | `#/observabilidad/pos` |
+| `pos_no_enviados` | POS | media | > 10 líneas de `MovSynerPos` sin documento correspondiente en `PUnidas.dbo.Venta` (misma llave `ReceiptNumber` + fecha que SynerPos) en últimas 24 h | 24 h | `#/observabilidad/pos` |
 | `frescura` | Plataforma | media | Cualquier fuente con `estado = 'atrasado'` **o** `etl_estado = 'ERROR'` | 60 min | `#/observabilidad` |
 
 > **Mensajes dinámicos con evidencia:** cada disparo incluye conteos y valores reales (sin PII), por ejemplo:

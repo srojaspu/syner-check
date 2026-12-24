@@ -79,9 +79,9 @@ Torre de control. Una sola llamada para el semáforo global, las 4 tarjetas KPI 
     "pendientes": 4433,
     "delta_pendientes_7d": 12,
     "mas_antiguo_dias": 186,
-    "no_enviados": 1257,
-    "no_enviados_docs": 730,
-    "no_enviados_importe": 1072457.85,
+    "no_enviados": 5,
+    "no_enviados_docs": 2,
+    "no_enviados_importe": 3578.40,
     "sucursales_afectadas": 1
   },
   "libros": { "ple_error": 20, "sire_estancadas": 6 },
@@ -384,8 +384,8 @@ Snapshot vigente ordenado por antigüedad + **serie diaria de tendencia** (respo
     { "dia": "2026-12-14", "pendientes": 4433 }
   ],
   "delta_periodo": 23,
-  "no_enviados_docs": 730,
-  "no_enviados_importe": 1072457.85
+  "no_enviados_docs": 2,
+  "no_enviados_importe": 3578.40
 }
 ```
 
@@ -414,31 +414,31 @@ Detalle del snapshot actual de la cola `EventoD` pendiente (`Estatus='P'`) para 
 
 ### 11. `GET /api/observabilidad/pos/envios`
 
-No enviados a Intelisis (`EnviadoIntelisis = '0'`) desglosados por **sucursal** (resumen de concentración) y por **día** (serie operativa).
+No enviados a Intelisis: comprobantes de `MovSynerPos` que no existen en `PUnidas.dbo.Venta` (misma llave `ReceiptNumber` + fecha que la pestaña SynerPos), desglosados por **sucursal real** (derivada del prefijo del `SerieNumero` vía `Sucursal.MapaUbicacion`) y por **día** (serie operativa). El importe se cuenta una vez por documento (`MAX(CrossTotal)`), no por línea.
 
 ```json
 {
-  "total_lineas": 1257,
-  "total_documentos": 730,
-  "total_importe": 1072457.85,
+  "total_lineas": 5,
+  "total_documentos": 2,
+  "total_importe": 3578.40,
   "por_sucursal": [
-    { "sucursal": "104", "no_enviados": 1257, "documentos": 730, "importe": 1072457.85, "pct_docs": 100.00 }
+    { "sucursal": "104", "no_enviados": 5, "documentos": 2, "importe": 3578.40, "pct_docs": 100.00 }
   ],
   "serie_diaria": [
-    { "dia": "2026-12-09", "sucursal": "104", "no_enviados": 5, "documentos": 3, "importe": 4120.50 }
+    { "dia": "2026-12-21", "sucursal": "104", "no_enviados": 5, "documentos": 2, "importe": 3578.40 }
   ]
 }
 ```
 
 #### 11.1 `GET /api/observabilidad/pos/envios/{sucursal}/detalle?desde=&hasta=&limit=100`
 
-Detalle de comprobantes pendientes de una sucursal. Se lee del mart `obs.pos_envio_doc` (el request web nunca consulta el linked server) y se agrupa por día/sucursal/`SerieNumero`.
+Detalle de comprobantes pendientes de una sucursal. Se lee del mart `obs.pos_envio_doc` (el request web nunca consulta el linked server) y se agrupa por día/sucursal/`SerieNumero`. `sucursal` es la sucursal real (prefijo del `SerieNumero`), no el `'104'` fijo que trae `MovSynerPos.Sucursal`.
 
 ```json
 {
   "sucursal": "104",
   "datos": [
-    { "dia": "2026-12-15", "sucursal": "104", "serie_numero": "BS12-00000293", "importe": 1707.00 }
+    { "dia": "2026-12-23", "sucursal": "104", "serie_numero": "B004-00000572", "importe": 411.75 }
   ],
   "truncado": false,
   "avisos": []

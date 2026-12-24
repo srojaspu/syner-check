@@ -329,7 +329,7 @@ WHERE EstadoCarga <> N'Éxito';
 
 **Pregunta:** ¿la deuda POS está bajando o creciendo, qué sucursal concentra lo no enviado y cuánto dinero representa?
 **Fuente:** `EventoD`, `MovSynerPos`, `SynerLogPU` → `obs.pos_evento_backlog` (snapshot diario), `obs.pos_envio_dia`, `obs.pos_firma`.
-**Alerta:** pendientes > 200 o antigüedad > 7 días; > 10 líneas `EnviadoIntelisis='0'` en últimas 24 h.
+**Alerta:** pendientes > 200 o antigüedad > 7 días; > 10 líneas de comprobantes sin reflejo en Intelisis (`Venta`) en últimas 24 h.
 
 ```sql
 -- 1) Snapshot diario de backlog (al acumular un punto por día muestra si el backlog crece o drena)
@@ -343,21 +343,65 @@ WHERE Estatus = 'P'
 GROUP BY Tipo;
 
 -- 2) No enviados a Intelisis por día y sucursal (con líneas, comprobantes únicos e importe en riesgo; sin PII)
-SELECT CAST(FechaDocumento AS date)                                  AS dia,
-       ISNULL(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 'ND')              AS sucursal,
-       COUNT_BIG(*)                                                  AS no_enviados,
-       COUNT(DISTINCT SerieNumero)                                   AS documentos,
-       CAST(SUM(ISNULL(CrossTotal, 0)) AS decimal(18, 2))            AS importe
-FROM [172.0.2.162].[PU_SynerPOS].[dbo].[MovSynerPos]
-WHERE EnviadoIntelisis = '0'
-  AND FechaDocumento >= @desde
-  AND FechaDocumento <  @hasta
-GROUP BY CAST(FechaDocumento AS date), ISNULL(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 'ND');
+--    Pendiente = documento de MovSynerPos que NO existe en PUnidas.dbo.Venta con la
+--    misma llave ReceiptNumber + fecha que usa la pestaña SynerPos.
+--    EnviadoIntelisis NO sirve (el POS no la mantiene: 99,7% NULL, nunca '1').
+--    MovSynerPos tiene una fila por línea y repite CrossTotal en cada una:
+--    se deduplica por documento y se toma MAX(CrossTotal) una sola vez.
+--    La sucursal real sale del prefijo del SerieNumero (B/F + Sucursal.MapaUbicacion);
+--    MovSynerPos.Sucursal viene fijo en '104' desde el POS.
+WITH docs_mov AS (
+    SELECT CAST(FechaDocumento AS date)                             AS dia,
+           LEFT(LTRIM(RTRIM(SerieNumero)), 100)                     AS serie_numero,
+           COUNT_BIG(*)                                             AS lineas,
+           CAST(MAX(ISNULL(CrossTotal, 0)) AS decimal(18, 2))       AS importe
+    FROM [172.0.2.162].[PU_SynerPOS].[dbo].[MovSynerPos]
+    WHERE FechaDocumento >= @desde
+      AND FechaDocumento <  @hasta
+      AND NULLIF(LTRIM(RTRIM(SerieNumero)), '') IS NOT NULL
+    GROUP BY CAST(FechaDocumento AS date), LEFT(LTRIM(RTRIM(SerieNumero)), 100)
+),
+vtas AS (
+    SELECT DISTINCT
+           CAST(V.FechaEmision AS date) AS dia,
+           CASE WHEN V.Mov = 'SE-Factura' THEN 'F'
+                WHEN V.Mov = 'SE-Nota Credito'
+                     AND STUFF(V.MovID, 1, NULLIF(CHARINDEX('-', V.MovID), 0), '') LIKE 'F%' THEN 'F'
+                ELSE 'B' END
+           + COALESCE(S.MapaUbicacion, CAST(S.Sucursal AS VARCHAR(10)))
+           + '-' + RIGHT('00000000' + STUFF(
+               STUFF(V.MovID, 1, NULLIF(CHARINDEX('-', V.MovID), 0), ''),
+               1,
+               PATINDEX('%[0-9]%',
+                 STUFF(V.MovID, 1, NULLIF(CHARINDEX('-', V.MovID), 0), '') + '0') - 1,
+               ''
+             ), 8) AS receipt
+    FROM PUnidas.dbo.Venta V
+    JOIN PUnidas.dbo.Sucursal S ON V.Sucursal = S.Sucursal
+    WHERE V.Empresa = 'PU'
+      AND V.Mov IN ('SE-Boleta', 'SE-Factura', 'SE-Nota Credito')
+      AND V.FechaEmision >= @desde
+      AND V.FechaEmision <  @hasta
+)
+SELECT dm.dia,
+       COALESCE(CAST(s.Sucursal AS varchar(10)), 'ND')              AS sucursal,
+       CAST(SUM(dm.lineas) AS int)                                  AS no_enviados,
+       COUNT(*)                                                     AS documentos,
+       CAST(SUM(dm.importe) AS decimal(18, 2))                      AS importe
+FROM docs_mov dm
+LEFT JOIN PUnidas.dbo.Sucursal s
+       ON s.MapaUbicacion = CASE WHEN CHARINDEX('-', dm.serie_numero) > 1
+            THEN SUBSTRING(LEFT(dm.serie_numero, CHARINDEX('-', dm.serie_numero) - 1), 2, 10) END
+WHERE NOT EXISTS (SELECT 1 FROM vtas v WHERE v.dia = dm.dia AND v.receipt = dm.serie_numero)
+GROUP BY dm.dia, COALESCE(CAST(s.Sucursal AS varchar(10)), 'ND');
 ```
 
-**Lectura verificada (14/12/2026):**
+**Lectura verificada (24/12/2026):**
 - Backlog `EventoD`: 4.326 updates pendientes desde 11/06/2026 (186 días) y 107 inserts desde 10/07/2026 (157 días).
-- No enviados `MovSynerPos`: **1.257 líneas = 730 comprobantes = S/ 1.072.457,85**, el **100% concentrado en la Sucursal `104`** (entre 29/09/2024 y 11/12/2026). Mostrar sucursal + comprobantes + importe convierte una cifra difusa en un diagnóstico inmediato.
+- La medición anterior (1.257 líneas / 730 comprobantes / S/ 1.072.457,85, "100% Sucursal 104") estaba inflada y no representaba pendientes reales: `EnviadoIntelisis='0'` no significa "no enviado" (392.772 filas NULL, 1.281 con `'0'`, ninguna `'1'`) y `SUM(CrossTotal)` multiplicaba el total del documento por cada línea.
+- Con la llave correcta (documento ausente en `Venta` por `ReceiptNumber` + fecha), en los últimos 30 días hay 21.672 documentos en `MovSynerPos`: 21.465 `CONCLUIDO`, 193 `PENDIENTE`, 8 `SINAFECTAR` y solo 6 NC recientes sin reflejo en `Venta`. La sucursal real se reparte por prefijo de `SerieNumero` (p. ej. `BS05→105`, `BS13→122`, `BS15→136`), no toda en 104.
+- **Despliegue:** al aplicar el ETL corregido, limpiar las tablas del criterio anterior y recomputar la ventana de 90 días:
+  `TRUNCATE TABLE obs.pos_envio_dia; TRUNCATE TABLE obs.pos_envio_doc; DELETE FROM obs.watermark WHERE fuente = 'pos_envio'; EXEC obs.sp_refresh_pos;`
 
 ---
 

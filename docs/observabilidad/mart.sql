@@ -20,6 +20,10 @@
 --   6. Diagnóstico y toma de decisiones: fe_error_dia, fe_bloqueo_activo,
 --      fe_worker_estado, sunat_error_dia, importe en fe_incidencia y pos_envio_dia,
 --      salud ETL en frescura y runbooks + MTTR (resuelta_en) en alertas.
+--   7. POS "no enviados" (24/12/2026): pendiente = documento ausente en
+--      PUnidas.dbo.Venta por ReceiptNumber + fecha (EnviadoIntelisis no se
+--      mantiene), importe una vez por documento (MAX(CrossTotal)) y sucursal
+--      real derivada del prefijo del SerieNumero (Sucursal.MapaUbicacion).
 --
 -- Idempotencia: el script puede re-ejecutarse sin errores ni pérdida de datos.
 --   Las tablas/índices se crean solo si no existen; las reglas solo se insertan si
@@ -458,9 +462,9 @@ BEGIN
     CREATE TABLE obs.pos_envio_dia (
         dia          date           NOT NULL,
         sucursal     varchar(10)    NOT NULL CONSTRAINT df_pos_suc DEFAULT 'ND',
-        no_enviados  int            NOT NULL, -- líneas
-        documentos   int            NOT NULL CONSTRAINT df_pos_docs DEFAULT 0, -- COUNT(DISTINCT SerieNumero)
-        importe      decimal(18,2)  NOT NULL CONSTRAINT df_pos_imp  DEFAULT 0, -- SUM(CrossTotal)
+        no_enviados  int            NOT NULL, -- líneas de los documentos pendientes
+        documentos   int            NOT NULL CONSTRAINT df_pos_docs DEFAULT 0, -- comprobantes pendientes
+        importe      decimal(18,2)  NOT NULL CONSTRAINT df_pos_imp  DEFAULT 0, -- total del documento (MAX(CrossTotal)) una vez
         CONSTRAINT pk_pos_envio_dia PRIMARY KEY (dia, sucursal)
     );
 END;
@@ -468,7 +472,8 @@ END;
 -- Detalle simple por comprobante pendiente de envío (una fila por día,
 -- sucursal y SerieNumero). Lo lee el drill-down de la vista POS desde el mart;
 -- el request web nunca consulta el linked server. Mismo predicado y ventana
--- que obs.pos_envio_dia.
+-- que obs.pos_envio_dia. El importe se toma UNA vez por documento
+-- (MAX(CrossTotal)): MovSynerPos repite el total en cada línea.
 IF OBJECT_ID(N'obs.pos_envio_doc', N'U') IS NULL
 BEGIN
     CREATE TABLE obs.pos_envio_doc (
@@ -1224,28 +1229,126 @@ BEGIN
     END CATCH;
 
     -- 2) No enviados a Intelisis por día/sucursal + detalle por comprobante
+    --    "No enviado" = documento de MovSynerPos del período que NO existe en
+    --    PUnidas.dbo.Venta, con la misma llave que la pestaña SynerPos
+    --    (tipo + ReceiptNumber derivado de MovID/MapaUbicacion + fecha de emisión).
+    --    EnviadoIntelisis no sirve: el POS no la mantiene (99,7% NULL, nunca
+    --    '1') y deja como "pendientes" comprobantes ya CONCLUIDOs en Intelisis.
+    --    MovSynerPos tiene una fila por línea y repite CrossTotal en cada una:
+    --    se deduplica por (dia, tipo, serie_numero) y se toma MAX(CrossTotal)
+    --    una sola vez. El linked server se materializa en #mov_raw antes de
+    --    cruzar contra #vtas (con PK) para evitar planes distribuidos lentos.
+    --    La sucursal real va en el prefijo del SerieNumero (B/F + MapaUbicacion);
+    --    MovSynerPos.Sucursal llega fijo en '104' desde el POS.
+    --    Despliegue: tras aplicar este cambio, ejecutar:
+    --      TRUNCATE TABLE obs.pos_envio_dia;
+    --      TRUNCATE TABLE obs.pos_envio_doc;
+    --      DELETE FROM obs.watermark WHERE fuente = 'pos_envio';
+    --      EXEC obs.sp_refresh_pos;
     SET @inicio = SYSDATETIME();
     BEGIN TRY
         SET @desde_envio = COALESCE(
             (SELECT CAST(DATEADD(DAY, -7, ultima_fecha) AS date) FROM obs.watermark WHERE fuente = 'pos_envio'),
             CAST(DATEADD(DAY, -90, SYSDATETIME()) AS date));
 
-        -- Un solo viaje al linked server alimenta el agregado y el detalle.
+        -- Documentos de Intelisis en la ventana (llave dia + tipo + ReceiptNumber).
+        DROP TABLE IF EXISTS #vtas;
+        CREATE TABLE #vtas (
+            dia     date          NOT NULL,
+            tipo    varchar(20)   NOT NULL,
+            receipt varchar(100)  NOT NULL,
+            CONSTRAINT pk_tmp_vtas PRIMARY KEY CLUSTERED (dia, tipo, receipt)
+        );
+        INSERT #vtas (dia, tipo, receipt)
+        SELECT DISTINCT
+               CAST(V.FechaEmision AS date),
+               CASE
+                 WHEN V.Mov = 'SE-Factura'      THEN 'FACTURA'
+                 WHEN V.Mov = 'SE-Nota Credito' THEN 'NOTA DE CREDITO'
+                 ELSE 'BOLETA'
+               END,
+               LEFT(
+                 CASE
+                   WHEN V.Mov = 'SE-Factura' THEN 'F'
+                   WHEN V.Mov = 'SE-Nota Credito'
+                        AND STUFF(V.MovID, 1, CHARINDEX('-', V.MovID), '') LIKE 'F%' THEN 'F'
+                   ELSE 'B'
+                 END
+                 + COALESCE(S.MapaUbicacion, CAST(S.Sucursal AS VARCHAR(10)))
+                 + '-' + RIGHT('00000000' + STUFF(
+                     STUFF(V.MovID, 1, CHARINDEX('-', V.MovID), ''),
+                     1,
+                     PATINDEX('%[0-9]%',
+                       STUFF(V.MovID, 1, CHARINDEX('-', V.MovID), '') + '0') - 1,
+                     ''
+                   ), 8),
+                 100
+               )
+        FROM PUnidas.dbo.Venta V WITH (NOLOCK)
+        JOIN PUnidas.dbo.Sucursal S WITH (NOLOCK) ON V.Sucursal = S.Sucursal
+        WHERE V.Empresa = 'PU'
+          AND V.Mov IN ('SE-Boleta', 'SE-Factura', 'SE-Nota Credito')
+          AND V.MovID IS NOT NULL
+          AND CHARINDEX('-', V.MovID) > 0
+          AND V.FechaEmision >= @desde_envio
+          AND V.FechaEmision <  @hasta;
+
+        -- Un solo viaje puro al linked server (sin JOINs locales) materializado en tempdb.
+        DROP TABLE IF EXISTS #mov_raw;
+        CREATE TABLE #mov_raw (
+            dia          date          NOT NULL,
+            tipo         varchar(20)   NOT NULL,
+            serie_numero varchar(100)  NOT NULL,
+            sucursal_mov varchar(10)   NULL,
+            lineas       int           NOT NULL,
+            importe      decimal(18,2) NOT NULL
+        );
+        INSERT #mov_raw (dia, tipo, serie_numero, sucursal_mov, lineas, importe)
         SELECT CAST(FechaDocumento AS date) AS dia,
-               LEFT(ISNULL(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 'ND'), 10) AS sucursal,
-               LEFT(ISNULL(SerieNumero, ''), 100) AS serie_numero,
-               ISNULL(CrossTotal, 0) AS importe
-        INTO #pos_envio
+               LEFT(UPPER(LTRIM(RTRIM(ISNULL(TipoDocumento, '')))), 20) AS tipo,
+               LEFT(LTRIM(RTRIM(SerieNumero)), 100) AS serie_numero,
+               MAX(LEFT(NULLIF(LTRIM(RTRIM(Sucursal)), ''), 10)) AS sucursal_mov,
+               CAST(COUNT_BIG(*) AS int) AS lineas,
+               CAST(MAX(ISNULL(CrossTotal, 0)) AS decimal(18,2)) AS importe
         FROM [172.0.2.162].[PU_SynerPOS].[dbo].[MovSynerPos]
-        WHERE EnviadoIntelisis = '0'
-          AND FechaDocumento >= @desde_envio
-          AND FechaDocumento <  @hasta;
+        WHERE FechaDocumento >= @desde_envio
+          AND FechaDocumento <  @hasta
+          AND NULLIF(LTRIM(RTRIM(SerieNumero)), '') IS NOT NULL
+        GROUP BY CAST(FechaDocumento AS date),
+                 LEFT(UPPER(LTRIM(RTRIM(ISNULL(TipoDocumento, '')))), 20),
+                 LEFT(LTRIM(RTRIM(SerieNumero)), 100);
+
+        -- Cruce 100% local en tempdb contra #vtas y Sucursal.MapaUbicacion.
+        DROP TABLE IF EXISTS #pos_envio;
+        ;WITH docs_mov AS (
+            SELECT dia, tipo, serie_numero, sucursal_mov, lineas, importe,
+                   CASE WHEN CHARINDEX('-', serie_numero) > 1
+                        THEN SUBSTRING(
+                               LEFT(serie_numero, CHARINDEX('-', serie_numero) - 1),
+                               2, 10)
+                   END AS mapa
+            FROM #mov_raw
+        )
+        SELECT dm.dia,
+               LEFT(COALESCE(CAST(s.Sucursal AS varchar(10)), NULLIF(dm.sucursal_mov, ''), 'ND'), 10) AS sucursal,
+               dm.serie_numero,
+               dm.lineas,
+               dm.importe
+        INTO #pos_envio
+        FROM docs_mov dm
+        LEFT JOIN PUnidas.dbo.Sucursal s WITH (NOLOCK) ON s.MapaUbicacion = dm.mapa
+        WHERE NOT EXISTS (
+            SELECT 1 FROM #vtas v
+            WHERE v.dia = dm.dia
+              AND v.tipo = dm.tipo
+              AND v.receipt = dm.serie_numero
+        );
 
         ;WITH envios AS (
             SELECT dia,
                    sucursal,
-                   CAST(COUNT_BIG(*) AS int) AS no_enviados,
-                   COUNT(DISTINCT serie_numero) AS documentos,
+                   CAST(SUM(lineas) AS int) AS no_enviados,
+                   CAST(COUNT(*) AS int) AS documentos,
                    CAST(SUM(importe) AS decimal(18,2)) AS importe
             FROM #pos_envio
             GROUP BY dia, sucursal
@@ -1263,6 +1366,8 @@ BEGIN
         WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde_envio AND dst.dia < @hasta THEN DELETE;
         SET @filas = @@ROWCOUNT;
 
+        -- Agrupa por PK (dia, sucursal, serie_numero) por si coinciden dos tipos
+        -- distintos (p. ej. Boleta y NC con mismo correlativo) pendientes el mismo día.
         ;WITH docs AS (
             SELECT dia,
                    sucursal,
@@ -1283,7 +1388,9 @@ BEGIN
         WHEN NOT MATCHED BY SOURCE AND dst.dia >= @desde_envio AND dst.dia < @hasta THEN DELETE;
         SET @filas += @@ROWCOUNT;
 
-        DROP TABLE #pos_envio;
+        DROP TABLE IF EXISTS #vtas;
+        DROP TABLE IF EXISTS #mov_raw;
+        DROP TABLE IF EXISTS #pos_envio;
 
         MERGE obs.watermark AS w
         USING (SELECT 'pos_envio' AS fuente) AS s ON w.fuente = s.fuente
@@ -1295,6 +1402,9 @@ BEGIN
                 DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), @filas, 'OK');
     END TRY
     BEGIN CATCH
+        DROP TABLE IF EXISTS #vtas;
+        DROP TABLE IF EXISTS #mov_raw;
+        DROP TABLE IF EXISTS #pos_envio;
         INSERT obs.etl_ejecucion (proceso, inicio, fin, duracion_ms, estado, error)
         VALUES ('pos_envio', @inicio, SYSDATETIME(),
                 DATEDIFF(MILLISECOND, @inicio, SYSDATETIME()), 'ERROR', LEFT(ERROR_MESSAGE(), 1000));
@@ -1807,10 +1917,16 @@ BEGIN
                 CONCAT(N'POS: ', @pos_pend, N' eventos pendientes en EventoD; el más antiguo tiene ',
                        ISNULL(@pos_dias, 0), N' días.'));
 
+        -- Pendiente real = leído de obs.pos_envio_dia (recién refrescado por
+        -- obs.sp_refresh_pos en sp_refresh_all): evita un segundo viaje al
+        -- linked server y usa la ventana calendario ayer+hoy (FechaDocumento
+        -- se almacena a medianoche 00:00:00).
         DECLARE @pos_noenv bigint, @pos_docs int;
-        SELECT @pos_noenv = COUNT_BIG(*), @pos_docs = COUNT(DISTINCT SerieNumero)
-        FROM [172.0.2.162].[PU_SynerPOS].[dbo].[MovSynerPos]
-        WHERE EnviadoIntelisis = '0' AND FechaDocumento > DATEADD(DAY, -1, @ahora);
+        SELECT @pos_noenv = ISNULL(SUM(no_enviados), 0),
+               @pos_docs  = ISNULL(SUM(documentos), 0)
+        FROM obs.pos_envio_dia
+        WHERE dia >= DATEADD(DAY, -1, CAST(@ahora AS date));
+
         IF @pos_noenv > 10
             INSERT #disparo VALUES (
                 'pos_no_enviados', 'media', CONCAT(@pos_noenv, N' líneas (', @pos_docs, N' docs / 24 h)'),

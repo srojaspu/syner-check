@@ -160,8 +160,8 @@ El detalle de tablas, índices, vistas y ETL está en [`mart.sql`](mart.sql). Re
 | `obs.sire_carga` | carga (P1) | `SIRE_ControlCargas` |
 | `obs.pos_evento_backlog` | snapshot diario por tipo (`U`/`I`) — permite medir tendencia del backlog | `PU_SynerPOS.EventoD` |
 | `obs.pos_evento_pendiente` | snapshot actual de eventos `EventoD` pendientes (`Estatus='P'`: `llave`, `parametro`, `valor`, fecha) — detalle accionable de la cola | `PU_SynerPOS.EventoD` |
-| `obs.pos_envio_dia` | día + sucursal (`no_enviados` líneas, `documentos` únicos, `importe`) — **flujo diario**, no snapshot | `PU_SynerPOS.MovSynerPos` |
-| `obs.pos_envio_doc` | día + sucursal + `SerieNumero` (`importe` agregado) — detalle del drill-down sin consultar el linked server | `PU_SynerPOS.MovSynerPos` |
+| `obs.pos_envio_dia` | día + sucursal real (prefijo `SerieNumero` → `Sucursal.MapaUbicacion`): `no_enviados` líneas, `documentos` únicos, `importe` (total del documento una vez, `MAX(CrossTotal)`) — **flujo diario**, no snapshot; pendiente = ausente en `PUnidas.dbo.Venta` por `ReceiptNumber` + fecha | `PU_SynerPOS.MovSynerPos` + `PUnidas.dbo.Venta` |
+| `obs.pos_envio_doc` | día + sucursal + `SerieNumero` (`importe` del documento, `MAX(CrossTotal)`) — detalle del drill-down sin consultar el linked server | `PU_SynerPOS.MovSynerPos` + `PUnidas.dbo.Venta` |
 | `obs.pos_firma` | día + firma normalizada | `PU_SynerPOS.SynerLogPU` |
 | `obs.pos_firma_articulo` | día + firma + `puArticulo` (top 5 por firma/día) — artículos afectados para corregir | `PU_SynerPOS.SynerLogPU` |
 | `obs.almacen_lote_dia` | snapshot diario + estado + calidad de fechas (P1) | `Rmand2.entradaLote` |
