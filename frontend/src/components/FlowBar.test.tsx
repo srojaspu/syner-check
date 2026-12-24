@@ -11,16 +11,26 @@ const flow: FlowBreakdown = {
   per_tipo: {},
   totals: {
     graphql: 4,
-    in_mov: 4,
+    in_mov: 3,
     in_intelisis: 3,
     full: 1,
     pending_in_intelisis: 1,
     unaffected_in_intelisis: 1,
     cancelled_in_intelisis: 0,
-    missing_in_mov: 0,
+    missing_in_mov: 1,
     missing_in_intelisis: 1,
   },
   stages: {
+    mov: {
+      key: "mov",
+      enabled: true,
+      total: 4,
+      consulted: 4,
+      states: [
+        { key: "en_mov", label: "En Mov", count: 3 },
+        { key: "falta_mov", label: "Falta en Mov", count: 1 },
+      ],
+    },
     intelisis: {
       key: "intelisis",
       enabled: true,
@@ -94,7 +104,20 @@ describe("FlowBar", () => {
     const sunat = screen.getByRole("button", { name: /SUNAT/ });
     expect(sunat.textContent).toContain("2");
     expect(screen.queryByText("En paralelo · Factus")).toBeNull();
-    expect(container.querySelectorAll("button")).toHaveLength(2);
+    expect(container.querySelectorAll("button")).toHaveLength(3);
+  });
+
+  it("opens the MovSynerPos state popover and selects Falta en Mov", async () => {
+    const user = userEvent.setup();
+    const { onSelectState } = renderFlow();
+
+    await user.click(screen.getByRole("button", { name: /MovSynerPos/ }));
+
+    expect(await screen.findByText("MovSynerPos · estados")).toBeTruthy();
+    await user.click(
+      await screen.findByRole("button", { name: /Falta en Mov/ }),
+    );
+    expect(onSelectState).toHaveBeenCalledWith("mov", "falta_mov");
   });
 
   it("shows skeletons instead of stale counts while loading", () => {

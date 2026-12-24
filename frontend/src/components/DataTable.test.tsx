@@ -208,18 +208,20 @@ describe("DataTable interactions", () => {
     expect(screen.getByText("Fecha / hora")).toBeTruthy();
     expect(screen.queryByText("Total")).toBeNull();
     expect(screen.queryByText("Tipo")).toBeNull();
+    expect(screen.queryByText("OID")).toBeNull();
 
     setViewport(1024);
     expect(screen.getByText("Total")).toBeTruthy();
-    expect(screen.getByText("Tipo")).toBeTruthy();
+    expect(screen.getByText("OID")).toBeTruthy();
+    expect(screen.queryByText("Tipo")).toBeNull();
     expect(screen.queryByText("Cliente")).toBeNull();
 
     setViewport(1280);
     expect(screen.getByText("Cliente")).toBeTruthy();
-    expect(screen.queryByText("OID")).toBeNull();
+    expect(screen.queryByText("Tipo")).toBeNull();
 
     setViewport(1536);
-    expect(screen.getByText("OID")).toBeTruthy();
+    expect(screen.getByText("Tipo")).toBeTruthy();
   });
 
   it("lets Cliente absorb the remaining width while other columns size to content", () => {
@@ -236,14 +238,14 @@ describe("DataTable interactions", () => {
     expect(name.className).toContain("truncate");
 
     const clienteHeader = screen.getByText("Cliente").closest("th");
-    const tipoHeader = screen.getByText("Tipo").closest("th");
+    const oidHeader = screen.getByText("OID").closest("th");
     expect(clienteHeader?.className).toContain("w-full");
-    expect(tipoHeader?.className).toContain("w-[1%]");
+    expect(oidHeader?.className).toContain("w-[1%]");
   });
 
   it("clears filters for columns hidden by a smaller viewport", async () => {
     const user = userEvent.setup();
-    setViewport(1024, false);
+    setViewport(1536, false);
     render(<FilterTrackingHarness rows={makeRows(5)} />);
 
     await waitFor(() =>

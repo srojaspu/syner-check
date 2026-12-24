@@ -13,6 +13,7 @@ from .ports import (
 from .sunat_submission import SunatSubmissionRegistry, submission_fingerprint
 from .use_cases import (
     FLOW_STAGE_INTELISIS,
+    FLOW_STAGE_MOV,
     FLOW_STAGE_SUNAT,
     SUNAT_REQUEST_MAX,
     SUNAT_SCOPE_NO_ACEPTADOS,
@@ -30,6 +31,7 @@ from .use_cases import (
 
 __all__ = [
     "FLOW_STAGE_INTELISIS",
+    "FLOW_STAGE_MOV",
     "FLOW_STAGE_SUNAT",
     "GraphqlGateway",
     "IntelisisReader",

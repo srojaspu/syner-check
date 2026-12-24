@@ -141,7 +141,11 @@ export default function ComprobantesPage({
   /** Manda la selección cuando existe; sin selección, todos los visibles. */
   const targetRows = hasSelection ? selectedRows : effectiveRows;
   const flowStageTitle =
-    flowSelection?.stage === "intelisis" ? "Intelisis" : "SUNAT";
+    flowSelection?.stage === "intelisis"
+      ? "Intelisis"
+      : flowSelection?.stage === "mov"
+        ? "MovSynerPos"
+        : "SUNAT";
   const resultsTotal = useMemo(
     () =>
       effectiveRows.reduce(

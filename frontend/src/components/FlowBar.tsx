@@ -199,7 +199,9 @@ function StagePopoverContent({
         <p className="text-xs leading-snug text-muted-foreground">
           {stage === "sunat"
             ? "La validación SUNAT no está configurada en esta instancia."
-            : "La conexión con Intelisis no está disponible."}
+            : stage === "mov"
+              ? "El desglose de MovSynerPos no está disponible."
+              : "La conexión con Intelisis no está disponible."}
         </p>
       ) : states.length === 0 ? (
         <p className="text-xs leading-snug text-muted-foreground">
@@ -353,6 +355,7 @@ export function FlowBar({
   const totals = flow.totals;
   const lostMov = totals.missing_in_mov;
   const lostIntelisis = totals.missing_in_intelisis;
+  const movStage = flow.stages?.mov;
   const intelisisStage = flow.stages?.intelisis;
   const sunatStage = flow.stages?.sunat;
   const accepted = stateCount(sunatStage, "aceptado");
@@ -372,6 +375,7 @@ export function FlowBar({
       : `${consulted} consultado${consulted === 1 ? "" : "s"}${
           pendingSunat > 0 ? ` · ${pendingSunat} por revisar` : ""
         }`;
+  const movSelected = selectedStage === "mov" ? selectedState : null;
   const intelisisSelected =
     selectedStage === "intelisis" ? selectedState : null;
   const sunatSelected = selectedStage === "sunat" ? selectedState : null;
@@ -432,7 +436,19 @@ export function FlowBar({
               />
             </div>
             <FlowArrow />
-            <div className={stageCardClass(false)}>
+            <StagePopover
+              stage="mov"
+              title="MovSynerPos"
+              summary={movStage}
+              enabled
+              selectedState={movSelected}
+              open={openStage === "mov"}
+              onOpenChange={(open) => setOpenStage(open ? "mov" : null)}
+              onSelect={(state) => handleSelect("mov", state)}
+              onClear={movSelected ? handleClear : undefined}
+              triggerClassName={stageCardClass(true, selectedStage === "mov")}
+              disabled={loading}
+            >
               <StageContent
                 icon={
                   <HugeiconsIcon
@@ -446,9 +462,10 @@ export function FlowBar({
                 value={totals.in_mov}
                 missing={lostMov}
                 tone={lostMov > 0 ? "warn" : "ok"}
+                interactive
                 loading={loading}
               />
-            </div>
+            </StagePopover>
             <FlowArrow />
             <StagePopover
               stage="intelisis"

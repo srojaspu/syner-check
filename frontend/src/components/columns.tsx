@@ -92,7 +92,7 @@ export function voucherColumns(
       header: "OID",
       meta: {
         filter: { variant: "text", placeholder: "OID…" },
-        priority: "2xl",
+        priority: "lg",
       },
       cell: ({ row }) => (
         <code className="oid font-mono text-xs">
@@ -113,7 +113,7 @@ export function voucherColumns(
             { value: "NOTA DE CREDITO", label: "Nota de crédito" },
           ],
         },
-        priority: "lg",
+        priority: "2xl",
       },
       cell: ({ row }) => (
         <Badge variant="secondary">{TIPO_LABEL[row.original.tipo]}</Badge>

@@ -118,7 +118,7 @@ export interface FlowPerTipo {
   missing_in_intelisis: number;
 }
 
-export type FlowStageKey = "intelisis" | "sunat";
+export type FlowStageKey = "mov" | "intelisis" | "sunat";
 
 export interface FlowStateCount {
   key: string;

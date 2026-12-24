@@ -753,6 +753,14 @@ class FlowStageBreakdownTests(unittest.TestCase):
         args, docs = self._summary()
         res = summarize(self._reader(), self._gateway(docs), **args)
 
+        mov = res["flow"]["stages"]["mov"]
+        self.assertTrue(mov["enabled"])
+        self.assertEqual(mov["total"], 4)
+        self.assertEqual(
+            {state["key"]: state["count"] for state in mov["states"]},
+            {"en_mov": 0, "falta_mov": 4},
+        )
+
         intelisis = res["flow"]["stages"]["intelisis"]
         self.assertEqual(
             {state["key"]: state["count"] for state in intelisis["states"]},
@@ -820,6 +828,40 @@ class FlowStageBreakdownTests(unittest.TestCase):
         self.assertEqual(states["sin_afectar"], 1)
         self.assertEqual(states["pendiente"], 0)
 
+    def test_mov_stage_separates_present_from_missing(self):
+        """El popup de MovSynerPos filtra presentes vs ausentes en el paso."""
+        class Reader(FakeReader):
+            def fetch_documents(self, start_iso, end_iso, tipos):
+                return [{"IDSynerPos": "F1", "TipoDocumento": "BOLETA",
+                         "FechaDocumento": "2026-11-20"}]
+
+        res = summarize(
+            Reader([]),
+            self._gateway({
+                "BOLETA": [
+                    {"oid": "F1", "number": "B004-00000001",
+                     "date": "2026-11-20T10:00:00"},
+                    {"oid": "F2", "number": "B004-00000002",
+                     "date": "2026-11-20T11:00:00"},
+                ],
+            }),
+            start_iso="2026-11-20",
+            end_iso="2026-11-20",
+            tipos=[TipoDocumento.BOLETA],
+            max_range_days=93,
+        )
+        rows = res["documents"]["BOLETA"]
+        self.assertEqual(
+            {row["oid"]: row["flow_states"]["mov"] for row in rows},
+            {"F1": "en_mov", "F2": "falta_mov"},
+        )
+        mov = res["flow"]["stages"]["mov"]
+        self.assertTrue(mov["enabled"])
+        self.assertEqual(
+            {state["key"]: state["count"] for state in mov["states"]},
+            {"en_mov": 1, "falta_mov": 1},
+        )
+
     def test_each_document_is_tagged_with_its_flow_states(self):
         args, docs = self._summary()
         res = summarize(self._reader(), self._gateway(docs), **args)
@@ -834,18 +876,22 @@ class FlowStageBreakdownTests(unittest.TestCase):
             {row["number"]: row["flow_states"] for row in rows},
             {
                 "F001-00000001": {
+                    "mov": "falta_mov",
                     "intelisis": "completo",
                     "sunat": "aceptado",
                 },
                 "F001-00000002": {
+                    "mov": "falta_mov",
                     "intelisis": "pendiente",
                     "sunat": "no_existe",
                 },
                 "F001-00000003": {
+                    "mov": "falta_mov",
                     "intelisis": "cancelado",
                     "sunat": "en_proceso",
                 },
                 "F001-00000004": {
+                    "mov": "falta_mov",
                     "intelisis": "ausente",
                     "sunat": "sin_consultar",
                 },

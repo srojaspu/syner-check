@@ -134,10 +134,16 @@ def _intelisis_payload(prow: dict) -> dict:
 #
 # The summary exposes both the historical per-type counters and a stage
 # breakdown used by the flow cards/popover. The breakdown is computed here so
-# the UI never has to re-implement Intelisis/SUNAT state rules.
+# the UI never has to re-implement MovSynerPos/Intelisis/SUNAT state rules.
 
+FLOW_STAGE_MOV = "mov"
 FLOW_STAGE_INTELISIS = "intelisis"
 FLOW_STAGE_SUNAT = "sunat"
+
+_MOV_FLOW_STATES: tuple[tuple[str, str], ...] = (
+    ("en_mov", "En Mov"),
+    ("falta_mov", "Falta en Mov"),
+)
 
 _INTELISIS_FLOW_STATES: tuple[tuple[str, str], ...] = (
     ("completo", "Completo"),
@@ -209,22 +215,32 @@ def _sunat_flow_state(entry: dict) -> str:
     return _SUNAT_FLOW_BY_STATUS.get(status, "desconocido")
 
 
+def _mov_flow_state(entry: dict) -> str:
+    """Presence in MovSynerPos: the document reached the POS staging table."""
+    return "en_mov" if entry.get("in_sql") else "falta_mov"
+
+
 def _flow_classifier(stage: str):
-    return _intelisis_flow_state if stage == FLOW_STAGE_INTELISIS else _sunat_flow_state
+    if stage == FLOW_STAGE_MOV:
+        return _mov_flow_state
+    if stage == FLOW_STAGE_INTELISIS:
+        return _intelisis_flow_state
+    return _sunat_flow_state
 
 
 def _flow_state_definitions(stage: str) -> tuple[tuple[str, str], ...]:
-    return (
-        _INTELISIS_FLOW_STATES
-        if stage == FLOW_STAGE_INTELISIS
-        else _SUNAT_FLOW_STATES
-    )
+    if stage == FLOW_STAGE_MOV:
+        return _MOV_FLOW_STATES
+    if stage == FLOW_STAGE_INTELISIS:
+        return _INTELISIS_FLOW_STATES
+    return _SUNAT_FLOW_STATES
 
 
 def _attach_flow_states(entries: list[dict]) -> None:
     """Tag each voucher once so counts and client filters cannot drift."""
     for entry in entries:
         entry["flow_states"] = {
+            FLOW_STAGE_MOV: _mov_flow_state(entry),
             FLOW_STAGE_INTELISIS: _intelisis_flow_state(entry),
             FLOW_STAGE_SUNAT: _sunat_flow_state(entry),
         }
@@ -428,6 +444,9 @@ def summarize(
 
     _attach_flow_states(all_entries)
     stages = {
+        FLOW_STAGE_MOV: _flow_stage_summary(
+            FLOW_STAGE_MOV, all_entries, enabled=True
+        ),
         FLOW_STAGE_INTELISIS: _flow_stage_summary(
             FLOW_STAGE_INTELISIS, all_entries, enabled=intelisis_enabled
         ),
