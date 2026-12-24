@@ -4,7 +4,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { TooltipHint } from "./TooltipHint";
 import { formatDateTime, formatMoney } from "../api/format";
 import { estadoFlujoIntelisis } from "../api/intelisisFlujo";
-import type { TipoDocumento, Voucher } from "../api/types";
+import type { FlowStageKey, TipoDocumento, Voucher } from "../api/types";
 import type {
   ColumnFilterConfig,
   ColumnWidth,
@@ -59,11 +59,62 @@ export interface VoucherSelection {
   onTogglePagina: (filas: Voucher[], seleccionado: boolean) => void;
 }
 
+const FLUJO_FILTER_PREFIX = "flow";
+
+/** Valor de filtro de la columna Flujo para un estado de una etapa del flujo. */
+export function flujoFiltroValue(stage: FlowStageKey, state: string): string {
+  return `${FLUJO_FILTER_PREFIX}:${stage}:${state}`;
+}
+
+/** Parsea un valor de filtro de flujo por etapa; null si es un valor combinado. */
+export function parseFlujoFiltroValue(
+  value: unknown,
+): { stage: FlowStageKey; state: string } | null {
+  if (typeof value !== "string" || !value.startsWith(`${FLUJO_FILTER_PREFIX}:`)) {
+    return null;
+  }
+  const [, stage, ...rest] = value.split(":");
+  if (
+    (stage !== "mov" && stage !== "intelisis" && stage !== "sunat") ||
+    rest.length === 0
+  ) {
+    return null;
+  }
+  return { stage, state: rest.join(":") };
+}
+
 export function voucherColumns(
-  opts: { intelisisEnabled?: boolean; selection?: VoucherSelection } = {},
+  opts: {
+    intelisisEnabled?: boolean;
+    selection?: VoucherSelection;
+    /** Estado de flujo activo (popover de tarjetas) para reflejarlo en Flujo. */
+    flujoFiltro?: { stage: FlowStageKey; state: string; label: string } | null;
+  } = {},
 ): ColumnDef<Voucher>[] {
   const intelisisEnabled = opts.intelisisEnabled ?? true;
   const selection = opts.selection;
+  const flujoFiltro = opts.flujoFiltro ?? null;
+  const flujoFiltroToken = flujoFiltro
+    ? flujoFiltroValue(flujoFiltro.stage, flujoFiltro.state)
+    : null;
+  const flujoFiltroOptions = [
+    ...(flujoFiltroToken && flujoFiltro
+      ? [{ value: flujoFiltroToken, label: flujoFiltro.label }]
+      : []),
+    ...[
+      { value: "COMPLETO", label: "Completo" },
+      { value: "PENDIENTE", label: "Pendiente en Intelisis" },
+      { value: "SIN_AFECTAR", label: "Sin afectar en Intelisis" },
+      { value: "CANCELADO", label: "Cancelado en Intelisis" },
+      { value: "FALTA_INTELISIS", label: "Falta en Intelisis" },
+      { value: "FALTA_MOV", label: "Falta en Mov" },
+      { value: "EN_MOV", label: "En Mov (sin Intelisis)" },
+    ].filter(
+      (option) =>
+        !flujoFiltro ||
+        option.label.toLowerCase() !== flujoFiltro.label.toLowerCase(),
+    ),
+  ];
   const columnas: ColumnDef<Voucher>[] = [
     {
       id: "documento",
@@ -209,19 +260,19 @@ export function voucherColumns(
         if (doc.in_sql) return "FALTA_INTELISIS";
         return "FALTA_MOV";
       },
-      filterFn: "equalsString",
+      filterFn: (row, columnId, filterValue) => {
+        const porEtapa = parseFlujoFiltroValue(filterValue);
+        if (porEtapa) {
+          return row.original.flow_states?.[porEtapa.stage] === porEtapa.state;
+        }
+        return (
+          String(row.getValue(columnId) ?? "") === String(filterValue ?? "")
+        );
+      },
       meta: {
         filter: {
           variant: "select",
-          options: [
-            { value: "COMPLETO", label: "Completo" },
-            { value: "PENDIENTE", label: "Pendiente en Intelisis" },
-            { value: "SIN_AFECTAR", label: "Sin afectar en Intelisis" },
-            { value: "CANCELADO", label: "Cancelado en Intelisis" },
-            { value: "FALTA_INTELISIS", label: "Falta en Intelisis" },
-            { value: "FALTA_MOV", label: "Falta en Mov" },
-            { value: "EN_MOV", label: "En Mov (sin Intelisis)" },
-          ],
+          options: flujoFiltroOptions,
         },
         priority: "always",
       },

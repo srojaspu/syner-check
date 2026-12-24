@@ -21,9 +21,12 @@ import { SunatConfirmDialog } from "@/components/SunatConfirmDialog";
 import { Tabs } from "@/components/Tabs";
 import { TooltipHint } from "@/components/TooltipHint";
 import {
+  flujoFiltroValue,
+  parseFlujoFiltroValue,
   voucherColumns,
   voucherSelectionKey,
 } from "@/components/columns";
+import type { ColumnFiltersState } from "@tanstack/react-table";
 import { useDocument } from "@/hooks/useDocument";
 import { useAfectacion } from "@/hooks/useAfectacion";
 import { useVouchers, type SearchMode } from "@/hooks/useVouchers";
@@ -70,9 +73,28 @@ export default function ComprobantesPage({
     description: string;
     signature: string;
   } | null>(null);
-  const [flowSelection, setFlowSelection] = useState<FlowSelection | null>(
-    null,
+  // El filtro de flujo vive en la columna "flujo" de la tabla: así el popover
+  // de las tarjetas y el selector de la columna muestran el mismo estado.
+  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
+  const flujoFiltroValor = useMemo(
+    () => columnFilters.find((filter) => filter.id === "flujo")?.value,
+    [columnFilters],
   );
+  const flujoSeleccion = useMemo(
+    () => parseFlujoFiltroValue(flujoFiltroValor),
+    [flujoFiltroValor],
+  );
+  const flowSelection = useMemo<FlowSelection | null>(() => {
+    if (!flujoSeleccion) return null;
+    const { stage, state } = flujoSeleccion;
+    const summary = vouchers.flow?.stages?.[stage];
+    const label =
+      summary?.states.find((item) => item.key === state)?.label ?? state;
+    const rows = vouchers.rows.filter(
+      (row) => row.flow_states?.[stage] === state,
+    );
+    return { stage, state, label, rows };
+  }, [flujoSeleccion, vouchers.flow, vouchers.rows]);
   const [lastRange, setLastRange] = useState<{
     start: string;
     end: string;
@@ -89,7 +111,7 @@ export default function ComprobantesPage({
   const handleFilteredRowsChange = useCallback((rows: Voucher[]) => {
     setFilteredRows(rows);
   }, []);
-  const tableRows = flowSelection?.rows ?? vouchers.rows;
+  const tableRows = vouchers.rows;
   const effectiveRows = filteredRows ?? tableRows;
   const hasTableFilter =
     filteredRows !== null && filteredRows.length !== tableRows.length;
@@ -180,24 +202,33 @@ export default function ComprobantesPage({
           onToggle: toggleSeleccion,
           onTogglePagina: togglePagina,
         },
+        flujoFiltro: flowSelection
+          ? {
+              stage: flowSelection.stage,
+              state: flowSelection.state,
+              label: flowSelection.label,
+            }
+          : null,
       }),
-    [vouchers.intelisisEnabled, seleccion, toggleSeleccion, togglePagina],
+    [
+      vouchers.intelisisEnabled,
+      seleccion,
+      toggleSeleccion,
+      togglePagina,
+      flowSelection,
+    ],
   );
   const selectFlowState = useCallback(
     (stage: FlowStageKey, state: string) => {
-      const summary = vouchers.flow?.stages?.[stage];
-      const label =
-        summary?.states.find((item) => item.key === state)?.label ?? state;
-      const rows = vouchers.rows.filter(
-        (row) => row.flow_states?.[stage] === state,
-      );
-      setFlowSelection({ stage, state, label, rows });
+      setColumnFilters([
+        { id: "flujo", value: flujoFiltroValue(stage, state) },
+      ]);
       setFilteredRows(null);
     },
-    [vouchers.flow, vouchers.rows],
+    [],
   );
   const clearFlowSelection = useCallback(() => {
-    setFlowSelection(null);
+    setColumnFilters([]);
     setFilteredRows(null);
   }, []);
 
@@ -247,7 +278,7 @@ export default function ComprobantesPage({
     // Do not reset SUNAT state here: this callback runs at the end of the
     // batch and would clear the final progress the user just saw. The flow
     // filter is cleared because a validated subset can change states.
-    setFlowSelection(null);
+    setColumnFilters([]);
     setFilteredRows(null);
     setSeleccion(new Set<string>());
     if (mode === "range" && lastRange) {
@@ -414,7 +445,7 @@ export default function ComprobantesPage({
               movsynerpos.reset();
               setSunatDialogOpen(false);
               setMovSynerPosDialogOpen(false);
-              setFlowSelection(null);
+              setColumnFilters([]);
               setFilteredRows(null);
               setSeleccion(new Set<string>());
               void vouchers.runRange(start, end, types);
@@ -430,7 +461,7 @@ export default function ComprobantesPage({
               movsynerpos.reset();
               setSunatDialogOpen(false);
               setMovSynerPosDialogOpen(false);
-              setFlowSelection(null);
+              setColumnFilters([]);
               setFilteredRows(null);
               setSeleccion(new Set<string>());
               void vouchers.runNumber(number);
@@ -573,7 +604,8 @@ export default function ComprobantesPage({
                   {flowStageTitle} · {flowSelection.label}
                 </b>{" "}
                 <span className="text-muted-foreground">
-                  ({tableRows.length} de {vouchers.rows.length} documentos)
+                  ({flowSelection.rows.length} de {vouchers.rows.length}{" "}
+                  documentos)
                 </span>
               </span>
               <Button
@@ -587,13 +619,10 @@ export default function ComprobantesPage({
             </div>
           ) : null}
           <DataTable.Root
-            key={
-              flowSelection
-                ? `${flowSelection.stage}:${flowSelection.state}`
-                : "base"
-            }
             data={tableRows}
             columns={columns}
+            columnFilters={columnFilters}
+            onColumnFiltersChange={setColumnFilters}
             onRowClick={showDetail}
             onFilteredRowsChange={handleFilteredRowsChange}
           >

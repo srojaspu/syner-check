@@ -20,7 +20,9 @@ import {
   flexRender,
   type ColumnDef,
   type Column,
+  type ColumnFiltersState,
   type Header,
+  type OnChangeFn,
   type Table,
 } from "@tanstack/react-table";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -110,6 +112,13 @@ interface RootProps<T> {
    * el componente (``key``) para volver a empezar.
    */
   resetPageOnDataChange?: boolean;
+  /**
+   * Filtros por columna controlados desde el padre. Permite sincronizar un
+   * filtro externo (p. ej. las tarjetas de flujo) con el selector de la
+   * columna de la tabla.
+   */
+  columnFilters?: ColumnFiltersState;
+  onColumnFiltersChange?: OnChangeFn<ColumnFiltersState>;
 }
 
 /**
@@ -218,12 +227,18 @@ function Root<T>({
   showFilters = true,
   renderFilter,
   resetPageOnDataChange = true,
+  columnFilters: controlledColumnFilters,
+  onColumnFiltersChange: onControlledFiltersChange,
 }: RootProps<T>) {
   // All interactive table state is controlled here: nothing implicit,
   // nothing shared between searches, nothing that can go stale.
-  const [columnFilters, setColumnFilters] = useState<
-    { id: string; value: unknown }[]
-  >([]);
+  const [uncontrolledColumnFilters, setUncontrolledColumnFilters] =
+    useState<ColumnFiltersState>([]);
+  const columnFilters = controlledColumnFilters ?? uncontrolledColumnFilters;
+  const setColumnFilters =
+    controlledColumnFilters !== undefined
+      ? (onControlledFiltersChange ?? (() => {}))
+      : setUncontrolledColumnFilters;
   const [pagination, setPagination] = useState({
     pageIndex: 0,
     pageSize: initialPageSize,

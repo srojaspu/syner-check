@@ -3,8 +3,9 @@ import { useState } from "react";
 import { act, render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ColumnFiltersState } from "@tanstack/react-table";
 import type { Voucher } from "../api/types";
-import { voucherColumns } from "./columns";
+import { flujoFiltroValue, voucherColumns } from "./columns";
 import { DataTable } from "./DataTable";
 
 afterEach(() => {
@@ -243,6 +244,56 @@ describe("DataTable interactions", () => {
     expect(oidHeader?.className).toContain("w-[1%]");
   });
 
+  it("sincroniza el filtro de la columna Flujo con un estado de flujo externo", async () => {
+    const user = userEvent.setup();
+    const rows: Voucher[] = makeRows(3).map((row, index) => ({
+      ...row,
+      flow_states: {
+        mov: index === 0 ? "en_mov" : "falta_mov",
+      },
+    }));
+    const onChange = vi.fn();
+    function HarnessFlujo() {
+      const [filters, setFilters] = useState<ColumnFiltersState>([
+        { id: "flujo", value: flujoFiltroValue("mov", "falta_mov") },
+      ]);
+      return (
+        <DataTable.Root
+          data={rows}
+          columns={voucherColumns({
+            flujoFiltro: {
+              stage: "mov",
+              state: "falta_mov",
+              label: "Falta en Mov",
+            },
+          })}
+          columnFilters={filters}
+          onColumnFiltersChange={(updater) => {
+            const next =
+              typeof updater === "function" ? updater(filters) : updater;
+            setFilters(next);
+            onChange(next);
+          }}
+        >
+          <DataTable.View<Voucher> />
+        </DataTable.Root>
+      );
+    }
+    render(<HarnessFlujo />);
+
+    const trigger = screen.getByRole("combobox", {
+      name: "Filtrar por flujo",
+    });
+    expect(trigger.textContent).toContain("Falta en Mov");
+    expect(screen.getByText("F001-00001")).toBeTruthy();
+    expect(screen.queryByText("F001-00000")).toBeNull();
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: "Todos" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith([]));
+    expect(screen.getByText("F001-00000")).toBeTruthy();
+  });
+
   it("clears filters for columns hidden by a smaller viewport", async () => {
     const user = userEvent.setup();
     setViewport(1536, false);
@@ -255,7 +306,9 @@ describe("DataTable interactions", () => {
     await user.click(
       screen.getByRole("combobox", { name: "Filtrar por tipo" }),
     );
-    await user.click(screen.getByRole("option", { name: "Factura" }));
+    await user.click(
+      await screen.findByRole("option", { name: "Factura" }),
+    );
     await waitFor(() =>
       expect(screen.getByTestId("filtered-count").textContent).toBe("3"),
     );
